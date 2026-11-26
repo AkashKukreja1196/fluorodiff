@@ -2,6 +2,7 @@ import {
   analyzeFullRepo,
   canonicalStringify,
   computeWaiverChainHash,
+  parseLcov,
   sha256Hex,
   WAIVER_GENESIS_HASH,
 } from '@fluorodiff/core';
@@ -96,6 +97,18 @@ export async function buildCuratedFixtures(): Promise<CuratedFixture[]> {
         ? await analyzeFullRepo({ ...repairedBaseInput, waivers: repairedWaivers })
         : initialRepairedReport;
 
+    const lcovParsed = parseLcov(def.repairedLcovContent);
+    let totalFound = 0;
+    let totalHit = 0;
+    for (const fileCov of lcovParsed.values()) {
+      totalFound += fileCov.size;
+      for (const hits of fileCov.values()) {
+        if (hits > 0) totalHit += 1;
+      }
+    }
+    const computedCoveragePercent =
+      totalFound > 0 ? Math.round((totalHit / totalFound) * 1000) / 10 : 0;
+
     const replayPayload: FixtureRepairReplayPayload = {
       fixtureId: def.id,
       agentName: def.replayMeta.agentName,
@@ -116,7 +129,7 @@ export async function buildCuratedFixtures(): Promise<CuratedFixture[]> {
         readOnlyRootFs: true,
         testsPassed: def.replayMeta.testsPassed,
         testsTotal: def.replayMeta.testsTotal,
-        coveragePercent: def.replayMeta.coveragePercent,
+        coveragePercent: computedCoveragePercent,
         blockingFindingsBefore: report.summary.totalBlocking,
         blockingFindingsAfter: repairedReport.summary.totalBlocking,
         waivedFindingsAfter: repairedReport.summary.totalWaived,
