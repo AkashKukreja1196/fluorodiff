@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+.wrangler/
+.svelte-kit/
+coverage/
+.stryker-tmp/
+
+# Environment & secrets (NEVER commit secrets)
+.env
+.env.*
+!.env.example
+
+# OS & logs
+.DS_Store
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# NOTE: NEVER ignore .kiro/ — required at repo root for Kiroween 2026!
