@@ -1,0 +1,76 @@
+name: fluorodiff-pr-gate
+version: "1.0"
+description: >
+  Deterministic 4-layer forensic PR gate with fresh-context isolation,
+  MCP Elicitation waiver verification, file-only fluorodiff-exorcist repair,
+  and offline post-repair acceptance verification.
+
+inputs:
+  base_ref:
+    type: string
+    default: "origin/main"
+  head_ref:
+    type: string
+    default: "HEAD"
+  allow_repair:
+    type: boolean
+    default: true
+
+steps:
+  - id: preflight-integrity
+    name: "Preflight Symlink, Schema & .kiro/ Integrity Check"
+    type: command
+    fresh_context: true
+    command: >
+      node .kiro/hooks/scripts/validate-kiro-schemas.mjs &&
+      pnpm --filter @fluorodiff/cli exec fluorodiff preflight --check-symlinks --verify-kiro-clean
+
+  - id: scan-fluorescence
+    name: "Single-Pass 4-Layer Forensic Scan"
+    depends_on: [preflight-integrity]
+    type: command
+    fresh_context: true
+    command: >
+      pnpm --filter @fluorodiff/cli exec fluorodiff scan
+      --base "${{ inputs.base_ref }}"
+      --head "${{ inputs.head_ref }}"
+      --contract .kiro/specs/fluorodiff-contract.json
+      --out .fluorodiff-work/report-before.json
+      --allow-findings
+    outputs:
+      report_path: ".fluorodiff-work/report-before.json"
+
+  - id: waiver-audit-check
+    name: "Verify Human Scope Waivers (Layer 1)"
+    depends_on: [scan-fluorescence]
+    type: command
+    fresh_context: true
+    command: >
+      pnpm --filter @fluorodiff/cli exec fluorodiff verify-waivers
+      --report .fluorodiff-work/report-before.json
+      --waivers .kiro/specs/waivers.jsonl
+
+  - id: exorcise-defects
+    name: "File-Only Single-Pass Repair (fluorodiff-exorcist)"
+    depends_on: [waiver-audit-check]
+    condition: "${{ inputs.allow_repair == true }}"
+    type: command
+    fresh_context: true
+    command: >
+      pnpm --filter @fluorodiff/cli exec fluorodiff repair-wrapper
+      --agent fluorodiff-exorcist
+      --report .fluorodiff-work/report-before.json
+      --max-passes 1
+
+  - id: verify-post-repair
+    name: "Deterministic Post-Repair Re-Scan & Diff Gate"
+    depends_on: [exorcise-defects]
+    type: command
+    fresh_context: true
+    command: >
+      pnpm --filter @fluorodiff/cli exec fluorodiff scan
+      --base "${{ inputs.base_ref }}"
+      --head "WORKTREE"
+      --contract .kiro/specs/fluorodiff-contract.json
+      --out .fluorodiff-work/report-after.json
+      --fail-on-blocking

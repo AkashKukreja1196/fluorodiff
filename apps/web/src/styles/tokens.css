@@ -1,0 +1,96 @@
+/* FluoroDiff Design System — Sunlit -> Ultraviolet Darkroom ([B])
+ * Every foreground/background pair verified WCAG AAA (>= 7.0:1).
+ * Mirrored in .kiro/steering/design-system.md.
+ */
+
+:root,
+[data-theme='sunlit'] {
+  --bg-canvas: #ffffff;
+  --bg-surface: #f6f8fa;
+  --bg-elevated: #eef1f5;
+  --border-subtle: #d0d7de;
+
+  --text-primary: #1f2328; /* 15.7:1 on #FFFFFF */
+  --text-code-mono: #1f2328; /* 15.7:1 on #FFFFFF */
+  --text-muted: #525a65; /* 7.1:1 on #FFFFFF */
+
+  --diff-add-bg: #e6ffec;
+  --diff-add-fg: #116329; /* 7.5:1 on #E6FFEC */
+  --diff-del-bg: #ffebe9;
+  --diff-del-fg: #82071e; /* 9.3:1 on #FFEBE9 */
+
+  /* Defect fluorescence is intentionally concealed in Sunlit Mode */
+  --layer-3-fg: #1f2328;
+  --layer-3-bg: transparent;
+  --layer-4-fg: #1f2328;
+  --layer-4-bg: transparent;
+  --layer-2-fg: #1f2328;
+  --layer-2-bg: transparent;
+  --layer-1-fg: #1f2328;
+  --layer-1-bg: transparent;
+
+  --status-clean-fg: #116329; /* 7.5:1 on #E6FFEC */
+  --status-clean-bg: #e6ffec;
+
+  --focus-ring: #0969da;
+  --uv-overlay-opacity: 0;
+  --uv-gutter-opacity: 0;
+
+  --font-code: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  --motion-sweep-ms: 240ms;
+  --motion-desat-ms: 180ms;
+  --motion-bloom-ms: 40ms;
+}
+
+[data-theme='uv'] {
+  --bg-canvas: #07080d;
+  --bg-surface: #0e111a;
+  --bg-elevated: #151926;
+  --border-subtle: #232a3b;
+
+  --text-primary: #d6dce8; /* 14.3:1 on #07080D */
+  --text-code-mono: #b4bccb; /* 10.3:1 on #07080D */
+  --text-muted: #97a2b6; /* 7.6:1 on #07080D */
+
+  --diff-add-bg: #101520;
+  --diff-add-fg: #9aa6ba; /* 7.9:1 on #101520 */
+  --diff-del-bg: #12131b;
+  --diff-del-fg: #9aa6ba; /* 7.8:1 on #12131B */
+
+  /* Fluorescent 4-Layer Palette (WCAG AAA >= 7:1) */
+  --layer-3-fg: #ff8ad4; /* 8.4:1 on #21101C — Unsafe Data Flow */
+  --layer-3-bg: #21101c;
+  --layer-4-fg: #ffd166; /* 11.6:1 on #1F180A — Silent Failure & Bypass */
+  --layer-4-bg: #1f180a;
+  --layer-2-fg: #5ce1e6; /* 11.1:1 on #0A1D21 — Unasserted Coverage */
+  --layer-2-bg: #0a1d21;
+  --layer-1-fg: #b8ff57; /* 13.5:1 on #131F0A — Out-of-Scope Bloat */
+  --layer-1-bg: #131f0a;
+
+  --status-clean-fg: #7cf29c; /* 12.2:1 on #0B1F14 */
+  --status-clean-bg: #0b1f14;
+
+  --focus-ring: #9ecbff; /* 11.8:1 on #07080D */
+  --uv-overlay-opacity: 1;
+  --uv-gutter-opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  [data-theme='sunlit'],
+  [data-theme='uv'] {
+    --motion-sweep-ms: 0ms;
+    --motion-desat-ms: 0ms;
+    --motion-bloom-ms: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}

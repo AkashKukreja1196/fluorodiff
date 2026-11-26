@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "fluorodiff": {
+      "command": "node",
+      "args": ["./packages/mcp/dist/index.js"],
+      "env": {
+        "FLUORODIFF_CONTRACT_PATH": ".kiro/specs/fluorodiff-contract.json",
+        "FLUORODIFF_WAIVER_LOG_PATH": ".kiro/specs/waivers.jsonl"
+      },
+      "disabled": false,
+      "autoApprove": ["scan_pr_fluorescence"]
+    }
+  }
+}

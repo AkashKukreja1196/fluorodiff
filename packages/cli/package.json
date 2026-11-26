@@ -1,0 +1,25 @@
+{
+  "name": "@fluorodiff/cli",
+  "version": "1.0.0",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "fluorodiff": "./dist/index.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --root ../.. packages/cli/test"
+  },
+  "dependencies": {
+    "@fluorodiff/core": "workspace:*",
+    "commander": "15.1.0",
+    "zod": "4.6.7"
+  }
+}

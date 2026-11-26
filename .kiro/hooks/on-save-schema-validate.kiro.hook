@@ -1,0 +1,19 @@
+{
+  "name": "FluoroDiff Contract & Spec Schema Validator",
+  "version": "1.0.0",
+  "description": "Validates .kiro/specs/fluorodiff-contract.json, waivers.jsonl SHA-256 hash-chain integrity, agent manifests, and workflow YAML on save.",
+  "when": {
+    "type": "fileEdited",
+    "patterns": [
+      ".kiro/specs/fluorodiff-contract.json",
+      ".kiro/specs/waivers.jsonl",
+      ".kiro/agents/*.json",
+      ".kiro/workflows/*.yaml",
+      ".kiro/powers/**/*.json"
+    ]
+  },
+  "then": {
+    "type": "runCommand",
+    "command": "node .kiro/hooks/scripts/validate-kiro-schemas.mjs"
+  }
+}

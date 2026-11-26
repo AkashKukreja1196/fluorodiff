@@ -1,0 +1,119 @@
+{
+  "$schema": "https://fluorodiff.dev/schemas/contract-v1.json",
+  "version": "1.0.0",
+  "project": "fluorodiff",
+  "scopeRules": {
+    "maxImportHops": 1,
+    "allowOneHopImports": true,
+    "protectedGlobs": [
+      ".kiro/**",
+      ".git/**",
+      "package.json",
+      "pnpm-lock.yaml",
+      "tsconfig*.json",
+      "vitest.config.*",
+      "stryker.config.*",
+      "eslint.config.*",
+      ".github/workflows/**",
+      "Dockerfile*"
+    ],
+    "features": [
+      {
+        "id": "fluorodiff-engine",
+        "specPath": ".kiro/specs/fluorodiff-engine/requirements.md",
+        "allowedGlobs": [
+          "packages/core/src/**/*.ts",
+          "packages/core/test/**/*.test.ts",
+          "packages/cli/src/**/*.ts",
+          "packages/cli/test/**/*.test.ts",
+          "packages/mcp/src/**/*.ts",
+          "packages/mcp/test/**/*.test.ts",
+          "packages/fixtures/src/**/*.ts"
+        ]
+      },
+      {
+        "id": "web-darkroom",
+        "specPath": ".kiro/specs/fluorodiff-engine/design.md",
+        "allowedGlobs": [
+          "apps/web/src/**/*.{ts,tsx,css}",
+          "apps/web/test/**/*.test.{ts,tsx}",
+          "apps/web/functions/**/*.ts"
+        ]
+      }
+    ]
+  },
+  "taintContract": {
+    "maxCallDepth": 3,
+    "sources": [
+      {
+        "id": "http-req",
+        "pattern": "req.(body|query|params|headers|cookies)",
+        "label": "HTTP Request Input"
+      },
+      {
+        "id": "mcp-args",
+        "pattern": "request.params.arguments",
+        "label": "MCP Tool Arguments"
+      },
+      {
+        "id": "github-pr",
+        "pattern": "prPayload.(title|body|patch|files)",
+        "label": "Untrusted GitHub PR Data"
+      },
+      {
+        "id": "env-untrusted",
+        "pattern": "process.env.PR_*",
+        "label": "Untrusted CI Env"
+      }
+    ],
+    "sanitizers": [
+      "zod.*.parse",
+      "zod.*.safeParse",
+      "DOMPurify.sanitize",
+      "escapeHtml",
+      "encodeURIComponent",
+      "sql.param",
+      "path.basename",
+      "assertSafeRepoPath"
+    ],
+    "sinks": [
+      {
+        "id": "child-exec",
+        "ruleId": "FD-L3-01",
+        "pattern": "child_process.(exec|execSync|spawnSync)",
+        "severity": "critical"
+      },
+      {
+        "id": "eval-sink",
+        "ruleId": "FD-L3-02",
+        "pattern": "(eval|new Function|vm.runInContext)",
+        "severity": "critical"
+      },
+      {
+        "id": "sql-raw",
+        "ruleId": "FD-L3-03",
+        "pattern": "db.(queryRaw|executeRaw|unsafe|query)",
+        "severity": "critical"
+      },
+      {
+        "id": "dom-xss",
+        "ruleId": "FD-L3-04",
+        "pattern": "(innerHTML|dangerouslySetInnerHTML|document.write)",
+        "severity": "high"
+      },
+      {
+        "id": "fs-traversal",
+        "ruleId": "FD-L3-05",
+        "pattern": "fs.(readFile|readFileSync|writeFile|writeFileSync|rmSync|unlink)",
+        "severity": "high"
+      },
+      {
+        "id": "ssrf-fetch",
+        "ruleId": "FD-L3-06",
+        "pattern": "(fetch|axios.get)",
+        "severity": "high"
+      }
+    ]
+  },
+  "waiverLogPath": ".kiro/specs/waivers.jsonl"
+}

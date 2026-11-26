@@ -1,0 +1,22 @@
+{
+  "name": "@fluorodiff/fixtures",
+  "version": "1.0.0",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "generate": "tsup scripts/generate.ts --format esm --outDir .gen-tmp --no-dts && node .gen-tmp/generate.js && rm -rf .gen-tmp"
+  },
+  "dependencies": {
+    "@fluorodiff/core": "workspace:*"
+  }
+}

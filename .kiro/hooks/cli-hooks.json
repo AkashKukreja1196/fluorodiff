@@ -1,0 +1,19 @@
+{
+  "version": "3.0",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "fs_write|execute_bash|shell|patch",
+        "command": "node .kiro/hooks/scripts/pre-tool-tamper-guard.mjs",
+        "timeoutMs": 3000
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": ".*",
+        "command": "node .kiro/hooks/scripts/subagent-stop-bounce.mjs",
+        "timeoutMs": 15000
+      }
+    ]
+  }
+}
