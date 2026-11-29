@@ -17,8 +17,8 @@ export interface HealthResponse {
   timestamp: string;
   inferenceCostUsd: 0;
   modes: {
-    modeA: 'ready';
-    modeB: 'ready' | 'degraded_rate_limit';
+    livePrScan: 'ready' | 'degraded_rate_limit';
+    localJsonImport: 'ready';
   };
   githubProxy: {
     authenticated: boolean;
@@ -76,8 +76,8 @@ export async function onRequestGet(context: CfContext): Promise<Response> {
     timestamp: new Date().toISOString(),
     inferenceCostUsd: 0,
     modes: {
-      modeA: 'ready',
-      modeB: rateLimited ? 'degraded_rate_limit' : 'ready',
+      livePrScan: rateLimited ? 'degraded_rate_limit' : 'ready',
+      localJsonImport: 'ready',
     },
     githubProxy: {
       authenticated,

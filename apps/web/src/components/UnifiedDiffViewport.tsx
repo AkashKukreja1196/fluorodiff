@@ -16,6 +16,7 @@ export interface UnifiedDiffViewportProps {
   clearedLines: readonly number[];
   analysisMode: 'full_typecheck' | 'syntactic_intra_pr';
   jumpTarget: { file: string; line: number; nonce: number } | null;
+  emptyState?: React.ReactNode;
   onSelectFinding: (findingId: string, file: string) => void;
   onJumpToLocation: (file: string, line: number, col: number) => void;
 }
@@ -29,6 +30,7 @@ export const UnifiedDiffViewport: React.FC<UnifiedDiffViewportProps> = ({
   clearedLines,
   analysisMode,
   jumpTarget,
+  emptyState,
   onSelectFinding,
   onJumpToLocation,
 }) => {
@@ -49,9 +51,11 @@ export const UnifiedDiffViewport: React.FC<UnifiedDiffViewportProps> = ({
   if (!file) {
     return (
       <main className="diff-viewport" aria-label="Unified Diff Viewport">
-        <div style={{ padding: 24, color: 'var(--text-muted)' }}>
-          Select a file from the rail or scan a public GitHub PR to inspect its forensic diff.
-        </div>
+        {emptyState ?? (
+          <div style={{ padding: 24, color: 'var(--text-muted)' }}>
+            Select a file from the rail or scan a public GitHub PR to inspect its forensic diff.
+          </div>
+        )}
       </main>
     );
   }

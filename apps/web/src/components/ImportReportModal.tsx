@@ -1,6 +1,5 @@
 import React, { useRef, useState } from 'react';
 import { FluoroReportSchema, type FluoroReport } from '@fluorodiff/core/schema';
-import { CURATED_FIXTURE_MAP, DEFAULT_FIXTURE_ID } from '@fluorodiff/fixtures';
 
 const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 
@@ -72,17 +71,6 @@ export const ImportReportModal: React.FC<ImportReportModalProps> = ({
     reader.readAsText(file);
   };
 
-  const handleDownloadSample = (): void => {
-    const sample = CURATED_FIXTURE_MAP[DEFAULT_FIXTURE_ID].report;
-    const blob = new Blob([JSON.stringify(sample, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'fluororeport-sample-v1.json';
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   return (
     <div
       className="modal-backdrop"
@@ -101,8 +89,12 @@ export const ImportReportModal: React.FC<ImportReportModalProps> = ({
 
         <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)' }}>
           Validated strictly client-side against <code>FluoroReportSchema</code> v1.0.0 (10 MB cap).
-          Zero bytes leave your browser.
+          Zero bytes leave your browser. Generate a full 4-layer report locally with:
         </p>
+
+        <div className="code-block-mini" aria-label="CLI command to generate FluoroReport JSON">
+          npx fluorodiff scan --json &gt; fluororeport.json
+        </div>
 
         <div
           className={`dropzone-box ${dragActive ? 'drag-active' : ''}`}
@@ -152,10 +144,7 @@ export const ImportReportModal: React.FC<ImportReportModalProps> = ({
           </div>
         )}
 
-        <div className="meta-row">
-          <button type="button" className="btn" onClick={handleDownloadSample}>
-            Download Sample Report JSON
-          </button>
+        <div className="meta-row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn" onClick={onClose}>
             Close
           </button>

@@ -21,7 +21,7 @@ function makeTextResponse(text: string, status = 200, headers: Record<string, st
   });
 }
 
-describe('Mode B GitHub PR URL validation', () => {
+describe('Live PR GitHub URL validation', () => {
   it('accepts valid public GitHub PR URLs with optional trailing paths', () => {
     expect(parsePrUrl('https://github.com/acme/fluorodiff/pull/418')).toEqual({
       owner: 'acme',
@@ -54,7 +54,7 @@ describe('isLikelyBinaryContent', () => {
   });
 });
 
-describe('Mode B GitHub PR Edge Proxy response handling', () => {
+describe('Live PR GitHub Edge Proxy response handling', () => {
   const originalFetch = globalThis.fetch;
   const originalCaches = (globalThis as unknown as { caches?: unknown }).caches;
   const originalToken = process.env.GITHUB_READONLY_TOKEN;
@@ -103,8 +103,15 @@ describe('Mode B GitHub PR Edge Proxy response handling', () => {
 
     expect(res.status).toBe(503);
     expect(res.headers.get('Retry-After')).toBe('45');
-    const body = (await res.json()) as { error: string; retryAfterSec: number; fallbackRecommended: boolean };
+    const body = (await res.json()) as {
+      error: string;
+      message: string;
+      retryAfterSec: number;
+      fallbackRecommended: boolean;
+    };
     expect(body.error).toBe('GITHUB_RATE_LIMITED');
+    expect(body.message).toContain('npx fluorodiff scan --json');
+    expect(body.message.toLowerCase()).not.toContain('curated fixtures');
     expect(body.retryAfterSec).toBe(45);
     expect(body.fallbackRecommended).toBe(true);
   });
@@ -262,8 +269,13 @@ describe('Mode B GitHub PR Edge Proxy response handling', () => {
     const res = await vercelHealthHandler(new Request('https://fluorodiff.dev/api/health'));
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
+      modes: { livePrScan: string; localJsonImport: string };
       githubProxy: { authenticated: boolean; quotaRemaining: number | null };
     };
+    expect(body.modes).toEqual({
+      livePrScan: 'ready',
+      localJsonImport: 'ready',
+    });
     expect(body.githubProxy.authenticated).toBe(true);
   });
 });

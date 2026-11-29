@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import type { Finding, LayerId } from '@fluorodiff/core/schema';
-import { CURATED_FIXTURE_MAP } from '@fluorodiff/fixtures';
 import {
   createInitialWorkbenchState,
+  reconstructBeforeContent,
   workbenchReducer,
 } from './state/workbenchStore';
 import { parseDiffByFile } from './state/priorityStacking';
@@ -15,7 +15,7 @@ import { UnifiedDiffViewport } from './components/UnifiedDiffViewport';
 import { AutopsyDrawer } from './components/AutopsyDrawer';
 import { ImportReportModal, validateFluoroReportText } from './components/ImportReportModal';
 
-const DEFAULT_MODE_B_AVAILABILITY = {
+const DEFAULT_LIVE_PR_AVAILABILITY = {
   L1: { status: 'unavailable' as const, reason: 'No .kiro/specs/ loaded yet.' },
   L2: { status: 'unavailable' as const, reason: 'Local only — drop FluoroReport.json for Layer 2.' },
   L3: { status: 'degraded' as const, reason: 'LIVE · Intra-PR Syntactic + Sanitizer Allowlist' },
@@ -33,34 +33,31 @@ export const App: React.FC = () => {
     errors: string[];
   } | null>(null);
 
-  const currentFixture = CURATED_FIXTURE_MAP[state.fixtureId];
-
   // Sync data-theme on <html>
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', state.theme);
   }, [state.theme]);
 
-  // Active report & findings depending on Mode A / Imported / Live Repair / Mode B
+  // Active report & findings depending on Live PR / Live Repair / Imported Report
   const activeReport = useMemo(() => {
-    if (state.mode === 'mode-b') return state.modeB.report;
-    if (state.importedReport) return state.importedReport;
-    return currentFixture.report;
-  }, [state.mode, state.modeB.report, state.importedReport, currentFixture]);
+    if (state.mode === 'imported-report') return state.importedReport;
+    return state.livePr.report;
+  }, [state.mode, state.importedReport, state.livePr.report]);
 
   const activeFindings: readonly Finding[] = useMemo(() => {
-    if (state.mode === 'mode-a' && !state.importedReport && state.liveRepair.active) {
+    if (state.mode === 'live-pr' && state.liveRepair.active) {
       return state.liveRepair.updatedFindings;
     }
     return activeReport?.findings ?? [];
-  }, [state.mode, state.importedReport, state.liveRepair, activeReport]);
+  }, [state.mode, state.liveRepair, activeReport]);
 
   const activeDiffText = useMemo(() => {
-    if (state.mode === 'mode-b') return state.modeB.diffText;
-    if (state.liveRepair.active && !state.importedReport) {
+    if (state.mode === 'imported-report') return '';
+    if (state.liveRepair.active) {
       return state.liveRepair.updatedDiffText;
     }
-    return currentFixture.diffText;
-  }, [state.mode, state.modeB.diffText, state.liveRepair, state.importedReport, currentFixture]);
+    return state.livePr.diffText;
+  }, [state.mode, state.liveRepair, state.livePr.diffText]);
 
   const parsedDiffFiles = useMemo(() => parseDiffByFile(activeDiffText), [activeDiffText]);
 
@@ -100,6 +97,11 @@ export const App: React.FC = () => {
   const selectedFinding = useMemo(
     () => activeFindings.find((f) => f.id === state.selectedFindingId) ?? null,
     [activeFindings, state.selectedFindingId],
+  );
+
+  const canRunLiveRepair = useMemo(
+    () => state.mode === 'live-pr' && Object.keys(state.livePr.files).length > 0,
+    [state.mode, state.livePr.files],
   );
 
   const handleToggleTheme = useCallback(() => {
@@ -213,20 +215,23 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Mode A: Live In-Browser TS AST Repair + Re-Scan in isolated Web Worker
+  // Live In-Browser TS AST Repair + Re-Scan directly on real fetched PR files
   const handleRunLiveAstRepair = useCallback(
     async (targetFindings: Finding[]) => {
+      if (!state.livePr.prMeta || !state.livePr.report) return;
       dispatch({ type: 'LIVE_REPAIR_START' });
       try {
         const currentFiles = state.liveRepair.active
           ? state.liveRepair.repairedFiles
-          : currentFixture.files;
+          : state.livePr.files;
+
+        const prIdentifier = `${state.livePr.prMeta.owner}/${state.livePr.prMeta.repo}#${state.livePr.prMeta.number}`;
 
         const res = await fluoroWorkerClient.runLiveAstRepair({
-          prIdentifier: currentFixture.prIdentifier,
-          beforeFiles: currentFixture.beforeFiles,
+          prIdentifier,
+          beforeFiles: state.livePr.beforeFiles,
           files: currentFiles,
-          specsDirFiles: currentFixture.specsDirFiles,
+          specsDirFiles: state.livePr.specsDirFiles,
           targetFindings,
         });
 
@@ -243,8 +248,7 @@ export const App: React.FC = () => {
           }
         }
 
-        // Preserve Mode A L1/L2/L3 findings while replacing L4 findings with live worker re-scan results
-        const preservedNonL4 = currentFixture.report.findings.filter((f) => f.layer !== 'L4');
+        const preservedNonL4 = state.livePr.report.findings.filter((f) => f.layer !== 'L4');
         const freshL4 = res.freshFindings.filter((f) => f.layer === 'L4');
         const mergedFindings = [...preservedNonL4, ...freshL4];
 
@@ -264,17 +268,17 @@ export const App: React.FC = () => {
         });
       }
     },
-    [currentFixture, state.liveRepair],
+    [state.livePr, state.liveRepair],
   );
 
-  // Mode B: Public GitHub PR URL -> Cloudflare Edge Proxy -> Isolated Web Worker
+  // Live Public GitHub PR URL -> Edge Proxy -> Isolated Web Worker
   const handleSubmitPrScan = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
-      const prUrl = state.modeB.prUrl.trim();
+      const prUrl = state.livePr.prUrl.trim();
       if (!prUrl) return;
 
-      dispatch({ type: 'MODE_B_SCAN_START' });
+      dispatch({ type: 'LIVE_PR_SCAN_START' });
       try {
         const res = await fetch(`/api/github/pr?url=${encodeURIComponent(prUrl)}`);
         const data = (await res.json()) as GitHubPrProxyResponse & {
@@ -285,7 +289,7 @@ export const App: React.FC = () => {
 
         if (!res.ok) {
           dispatch({
-            type: 'MODE_B_SCAN_ERROR',
+            type: 'LIVE_PR_SCAN_ERROR',
             error: data.message ?? `GitHub proxy returned HTTP ${res.status}`,
             rateLimitedFallback: res.status === 503 || Boolean(data.fallbackRecommended),
           });
@@ -299,18 +303,36 @@ export const App: React.FC = () => {
           data.kiroSpecs,
         );
 
+        const filesMap: Record<string, string> = {};
+        const beforeFilesMap: Record<string, string> = {};
+        for (const f of data.files) {
+          filesMap[f.path] = f.headContent;
+          beforeFilesMap[f.path] =
+            typeof f.baseContent === 'string'
+              ? f.baseContent
+              : reconstructBeforeContent(f.headContent, f.patch, f.status);
+        }
+
+        const specsDirFiles: Record<string, string> = {};
+        for (const s of data.kiroSpecs) {
+          specsDirFiles[s.path] = s.content;
+        }
+
         dispatch({
-          type: 'MODE_B_SCAN_SUCCESS',
+          type: 'LIVE_PR_SCAN_SUCCESS',
           prMeta: data.pr,
           limits: data.limits,
           cache: data.cache,
+          files: filesMap,
+          beforeFiles: beforeFilesMap,
+          specsDirFiles,
           diffText: scanResult.diffText,
           report: scanResult.report,
           elapsedMs: scanResult.elapsedMs,
         });
       } catch (err) {
         dispatch({
-          type: 'MODE_B_SCAN_ERROR',
+          type: 'LIVE_PR_SCAN_ERROR',
           error:
             err instanceof Error
               ? err.message
@@ -319,13 +341,61 @@ export const App: React.FC = () => {
         });
       }
     },
-    [state.modeB.prUrl],
+    [state.livePr.prUrl],
   );
 
   const handleJumpToLocation = useCallback((file: string, line: number) => {
     dispatch({ type: 'SELECT_FILE', file });
     setJumpTarget({ file, line, nonce: Date.now() });
   }, []);
+
+  const emptyViewportContent = (
+    <div style={{ maxWidth: 640, margin: '48px auto', padding: '0 24px' }}>
+      <div className="drawer-card" style={{ gap: 14, padding: 20 }}>
+        <h2 style={{ margin: 0, fontSize: 16 }}>
+          {state.mode === 'imported-report' && state.importedReport
+            ? `Imported Local Report: ${state.importedReport.prIdentifier}`
+            : 'FluoroDiff Forensic Workbench — Real PR & CLI Scanner'}
+        </h2>
+        {state.mode === 'imported-report' && state.importedReport ? (
+          <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)' }}>
+            This local <code>FluoroReport.json</code> contains{' '}
+            <strong>{state.importedReport.summary.totalBlocking}</strong> blocking finding(s) across
+            all 4 layers without an embedded unified diff. Inspect every finding, taint trace, and
+            coverage autopsy in the drawer on the right.
+          </p>
+        ) : (
+          <>
+            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)' }}>
+              Zero mock or seed data. Paste any public GitHub PR URL above to run live static L3
+              taint, L4 AST bypass detection, optional L1 <code>.kiro/specs/</code> checks, and
+              in-browser TS AST repair in an isolated Web Worker.
+            </p>
+            <div className="code-block-mini">
+              # Or generate a full 4-layer report locally (including Layer 2 Vitest LCOV):
+              {'\n'}npx fluorodiff scan --json &gt; fluororeport.json
+            </div>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => document.getElementById('pr-url-input')?.focus()}
+              >
+                Paste Public GitHub PR URL
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => dispatch({ type: 'SET_IMPORT_MODAL', open: true })}
+              >
+                Import Local FluoroReport.json
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <div className="workbench-root">
@@ -337,16 +407,11 @@ export const App: React.FC = () => {
 
       <TopForensicBar
         theme={state.theme}
-        mode={state.mode}
-        fixtureId={state.fixtureId}
-        ciBadge={currentFixture.ciBadge}
         blockingCount={blockingCount}
-        prUrl={state.modeB.prUrl}
-        modeBLoading={state.modeB.loading}
+        prUrl={state.livePr.prUrl}
+        prLoading={state.livePr.loading}
         onToggleTheme={handleToggleTheme}
-        onChangeMode={(mode) => dispatch({ type: 'SET_MODE', mode })}
-        onSelectFixture={(fixtureId) => dispatch({ type: 'SELECT_FIXTURE', fixtureId })}
-        onChangePrUrl={(url) => dispatch({ type: 'MODE_B_SET_URL', url })}
+        onChangePrUrl={(url) => dispatch({ type: 'LIVE_PR_SET_URL', url })}
         onSubmitPrScan={handleSubmitPrScan}
         onOpenImport={() => dispatch({ type: 'SET_IMPORT_MODAL', open: true })}
       />
@@ -355,7 +420,7 @@ export const App: React.FC = () => {
         mode={state.mode}
         activeLayers={state.activeLayers}
         countsByLayer={countsByLayer}
-        layerAvailability={activeReport?.layerAvailability ?? DEFAULT_MODE_B_AVAILABILITY}
+        layerAvailability={activeReport?.layerAvailability ?? DEFAULT_LIVE_PR_AVAILABILITY}
         onToggleLayer={(layer) => dispatch({ type: 'TOGGLE_LAYER', layer })}
         onOpenImport={() => dispatch({ type: 'SET_IMPORT_MODAL', open: true })}
       />
@@ -400,34 +465,34 @@ export const App: React.FC = () => {
             className="btn"
             onClick={() => dispatch({ type: 'CLEAR_IMPORTED_REPORT' })}
           >
-            Return to Fixture
+            Close Imported Report
           </button>
         </div>
       )}
 
-      {state.mode === 'mode-b' && state.modeB.error && (
+      {state.mode === 'live-pr' && state.livePr.error && (
         <div className="status-banner banner-warn" role="alert">
           <span>
-            <strong>Mode B Notice:</strong> {state.modeB.error}
+            <strong>Live PR Scan Notice:</strong> {state.livePr.error}
           </span>
-          {state.modeB.rateLimitedFallback && (
+          {state.livePr.rateLimitedFallback && (
             <button
               type="button"
               className="btn"
-              onClick={() => dispatch({ type: 'SET_MODE', mode: 'mode-a' })}
+              onClick={() => dispatch({ type: 'SET_IMPORT_MODAL', open: true })}
             >
-              Switch to Mode A Curated Fixtures
+              Import Local FluoroReport JSON
             </button>
           )}
         </div>
       )}
 
-      {state.mode === 'mode-b' && state.modeB.limits?.truncated && (
+      {state.mode === 'live-pr' && state.livePr.limits?.truncated && (
         <div className="status-banner banner-warn">
           <span>
             Deterministic 25-file cap applied: analyzed 25 of{' '}
-            {state.modeB.limits.totalMatchingFiles} matching TS/JS files (
-            {state.modeB.limits.skippedFiles.length} skipped).
+            {state.livePr.limits.totalMatchingFiles} matching TS/JS files (
+            {state.livePr.limits.skippedFiles.length} skipped).
           </span>
         </div>
       )}
@@ -454,8 +519,9 @@ export const App: React.FC = () => {
               ? state.liveRepair.clearedLinesByFile[selectedDiffFile.path] ?? []
               : []
           }
-          analysisMode={state.mode === 'mode-b' ? 'syntactic_intra_pr' : 'full_typecheck'}
+          analysisMode={state.mode === 'live-pr' ? 'syntactic_intra_pr' : 'full_typecheck'}
           jumpTarget={jumpTarget}
+          emptyState={emptyViewportContent}
           onSelectFinding={(findingId, file) =>
             dispatch({ type: 'SELECT_FINDING', findingId, file })
           }
@@ -464,14 +530,12 @@ export const App: React.FC = () => {
 
         <AutopsyDrawer
           mode={state.mode}
-          drawerTab={state.drawerTab}
-          fixture={state.mode === 'mode-a' && !state.importedReport ? currentFixture : null}
+          canRunLiveRepair={canRunLiveRepair}
           report={activeReport}
           findings={activeFindings}
           selectedFinding={selectedFinding}
           liveRepair={state.liveRepair}
-          analysisMode={state.mode === 'mode-b' ? 'syntactic_intra_pr' : 'full_typecheck'}
-          onChangeTab={(tab) => dispatch({ type: 'SET_DRAWER_TAB', tab })}
+          analysisMode={state.mode === 'live-pr' ? 'syntactic_intra_pr' : 'full_typecheck'}
           onSelectFinding={(findingId, file) =>
             dispatch({ type: 'SELECT_FINDING', findingId, file })
           }

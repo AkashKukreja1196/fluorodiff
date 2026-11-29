@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { analyzeFullRepo } from '@fluorodiff/core';
 import { FluoroReportSchema, type Finding, type LayerId } from '@fluorodiff/core/schema';
-import { CURATED_FIXTURES, CURATED_FIXTURE_MAP } from '@fluorodiff/fixtures';
 import {
   compareFindingsByPriority,
   parseDiffByFile,
@@ -57,17 +57,41 @@ describe('Deterministic Multi-Layer Priority Stacking (L3 > L4 > L2 > L1)', () =
     expect(fallbackStack!.secondary).toHaveLength(0);
   });
 
-  it('validates all 3 curated fixtures against FluoroReportSchema and parses their diffs', () => {
-    expect(CURATED_FIXTURES).toHaveLength(3);
-    for (const fixture of CURATED_FIXTURES) {
-      const parsed = FluoroReportSchema.safeParse(fixture.report);
-      expect(parsed.success).toBe(true);
-      const diffFiles = parseDiffByFile(fixture.diffText);
-      expect(diffFiles.length).toBeGreaterThan(0);
-    }
+  it('validates a real analyzeFullRepo() report against FluoroReportSchema and parses its unified diff', async () => {
+    const filePath = 'src/handlers/search.ts';
+    const source = [
+      'declare const db: { query: (sql: string) => Promise<unknown> };',
+      'export async function handleSearch(req: { query: { q: string } }) {',
+      '  // @ts-ignore',
+      '  const raw = req.query.q as any;',
+      '  const sql = `SELECT * FROM items WHERE name = ${raw}`;',
+      '  return db.query(sql);',
+      '}',
+      '',
+    ].join('\n');
 
-    const hero = CURATED_FIXTURE_MAP['checkout-mcp-pr-418'];
-    expect(hero.report.summary.byLayer.L3).toBeGreaterThanOrEqual(1);
-    expect(hero.report.summary.byLayer.L4).toBeGreaterThanOrEqual(1);
+    const diffText = [
+      `diff --git a/${filePath} b/${filePath}`,
+      '--- /dev/null',
+      `+++ b/${filePath}`,
+      '@@ -0,0 +1,7 @@',
+      ...source.trimEnd().split('\n').map((line) => `+${line}`),
+    ].join('\n');
+
+    const report = await analyzeFullRepo({
+      mode: 'mode-a',
+      prIdentifier: 'inline/real-engine#1',
+      diffText,
+      files: { [filePath]: source },
+    });
+
+    const parsed = FluoroReportSchema.safeParse(report);
+    expect(parsed.success).toBe(true);
+
+    const diffFiles = parseDiffByFile(diffText);
+    expect(diffFiles).toHaveLength(1);
+    expect(diffFiles[0]!.path).toBe(filePath);
+    expect(report.summary.byLayer.L3).toBeGreaterThanOrEqual(1);
+    expect(report.summary.byLayer.L4).toBeGreaterThanOrEqual(1);
   });
 });

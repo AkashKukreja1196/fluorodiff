@@ -54,7 +54,7 @@ export const LayerCapabilityStrip: React.FC<LayerCapabilityStripProps> = ({
       </div>
 
       <div className="capability-badges" aria-label="Layer Availability Status">
-        {mode === 'mode-b' ? (
+        {mode === 'live-pr' ? (
           <>
             <span className="cap-badge" title={layerAvailability.L3.reason}>
               ✕ L3: LIVE · Intra-PR Syntactic + Sanitizer Allowlist
@@ -91,7 +91,7 @@ export const LayerCapabilityStrip: React.FC<LayerCapabilityStripProps> = ({
           </>
         ) : (
           <>
-            <span className="cap-badge">Mode A · Full 4-Layer Forensic</span>
+            <span className="cap-badge">Local CLI · Full 4-Layer Forensic</span>
             <span className="cap-badge">L3 Typecheck Taint (depth ≤ 3)</span>
             <span className="cap-badge">L2 Vitest v8 LCOV + 1-Hop Helper</span>
           </>

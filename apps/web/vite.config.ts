@@ -76,7 +76,6 @@ export default defineConfig({
       output: {
         manualChunks: {
           react: ['react', 'react-dom'],
-          fixtures: ['@fluorodiff/fixtures'],
         },
       },
     },

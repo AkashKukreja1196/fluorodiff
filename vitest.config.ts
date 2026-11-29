@@ -10,7 +10,6 @@ export default defineConfig({
       '@fluorodiff/core/browser': resolvePath('./packages/core/src/browser.ts'),
       '@fluorodiff/core/schema': resolvePath('./packages/core/src/schema/index.ts'),
       '@fluorodiff/core': resolvePath('./packages/core/src/index.ts'),
-      '@fluorodiff/fixtures': resolvePath('./packages/fixtures/src/index.ts'),
     },
   },
   test: {

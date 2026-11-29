@@ -1,10 +1,8 @@
 import type { Finding, FluoroReport, LayerId } from '@fluorodiff/core/schema';
-import { CURATED_FIXTURE_MAP, DEFAULT_FIXTURE_ID, type CuratedFixtureId } from '@fluorodiff/fixtures';
 import type { GitHubPrProxyResponse } from '../worker/protocol';
 
 export type WorkbenchTheme = 'sunlit' | 'uv';
-export type WorkbenchMode = 'mode-a' | 'mode-b';
-export type DrawerTab = 'autopsy' | 'replay';
+export type WorkbenchMode = 'live-pr' | 'imported-report';
 
 export interface LiveRepairState {
   active: boolean;
@@ -18,12 +16,15 @@ export interface LiveRepairState {
   error: string | null;
 }
 
-export interface ModeBState {
+export interface LivePrState {
   prUrl: string;
   loading: boolean;
   prMeta: GitHubPrProxyResponse['pr'] | null;
   limits: GitHubPrProxyResponse['limits'] | null;
   cache: GitHubPrProxyResponse['cache'] | null;
+  files: Record<string, string>;
+  beforeFiles: Record<string, string>;
+  specsDirFiles: Record<string, string>;
   diffText: string;
   report: FluoroReport | null;
   elapsedMs: number | null;
@@ -34,29 +35,24 @@ export interface ModeBState {
 export interface WorkbenchState {
   theme: WorkbenchTheme;
   mode: WorkbenchMode;
-  fixtureId: CuratedFixtureId;
   activeLayers: Record<LayerId, boolean>;
   selectedFile: string;
   selectedFindingId: string | null;
-  drawerTab: DrawerTab;
   fileRailCollapsed: boolean;
   showImportModal: boolean;
   importedReport: FluoroReport | null;
   importedFileName: string | null;
   liveRepair: LiveRepairState;
-  modeB: ModeBState;
+  livePr: LivePrState;
   announcement: string;
 }
 
 export type WorkbenchAction =
   | { type: 'TOGGLE_THEME' }
   | { type: 'SET_THEME'; theme: WorkbenchTheme }
-  | { type: 'SET_MODE'; mode: WorkbenchMode }
-  | { type: 'SELECT_FIXTURE'; fixtureId: CuratedFixtureId }
   | { type: 'TOGGLE_LAYER'; layer: LayerId }
   | { type: 'SELECT_FILE'; file: string }
   | { type: 'SELECT_FINDING'; findingId: string | null; file?: string }
-  | { type: 'SET_DRAWER_TAB'; tab: DrawerTab }
   | { type: 'TOGGLE_FILE_RAIL' }
   | { type: 'SET_IMPORT_MODAL'; open: boolean }
   | { type: 'SET_IMPORTED_REPORT'; report: FluoroReport; fileName: string }
@@ -73,18 +69,21 @@ export type WorkbenchAction =
     }
   | { type: 'LIVE_REPAIR_ERROR'; error: string }
   | { type: 'LIVE_REPAIR_RESET' }
-  | { type: 'MODE_B_SET_URL'; url: string }
-  | { type: 'MODE_B_SCAN_START' }
+  | { type: 'LIVE_PR_SET_URL'; url: string }
+  | { type: 'LIVE_PR_SCAN_START' }
   | {
-      type: 'MODE_B_SCAN_SUCCESS';
+      type: 'LIVE_PR_SCAN_SUCCESS';
       prMeta: GitHubPrProxyResponse['pr'];
       limits: GitHubPrProxyResponse['limits'];
       cache: GitHubPrProxyResponse['cache'];
+      files: Record<string, string>;
+      beforeFiles: Record<string, string>;
+      specsDirFiles: Record<string, string>;
       diffText: string;
       report: FluoroReport;
       elapsedMs: number;
     }
-  | { type: 'MODE_B_SCAN_ERROR'; error: string; rateLimitedFallback?: boolean }
+  | { type: 'LIVE_PR_SCAN_ERROR'; error: string; rateLimitedFallback?: boolean }
   | { type: 'SET_ANNOUNCEMENT'; text: string };
 
 const EMPTY_LIVE_REPAIR: LiveRepairState = {
@@ -99,30 +98,80 @@ const EMPTY_LIVE_REPAIR: LiveRepairState = {
   error: null,
 };
 
-export function createInitialWorkbenchState(): WorkbenchState {
-  const defaultFixture = CURATED_FIXTURE_MAP[DEFAULT_FIXTURE_ID];
-  const firstFile =
-    defaultFixture.report.findings[0]?.file ?? Object.keys(defaultFixture.files)[0] ?? '';
+export function reconstructBeforeContent(
+  headContent: string,
+  patch: string,
+  status: string,
+): string {
+  if (status === 'added' || !patch.trim()) {
+    return '';
+  }
 
+  const headLines = headContent.split('\n');
+  const patchLines = patch.split('\n');
+  const beforeLines: string[] = [];
+  let headIdx = 0;
+  let i = 0;
+
+  while (i < patchLines.length) {
+    const header = patchLines[i]!;
+    const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(header);
+    if (!match) {
+      i += 1;
+      continue;
+    }
+
+    const newStart = Math.max(1, Number.parseInt(match[3]!, 10));
+    const targetHeadIdx = newStart - 1;
+    while (headIdx < targetHeadIdx && headIdx < headLines.length) {
+      beforeLines.push(headLines[headIdx]!);
+      headIdx += 1;
+    }
+
+    i += 1;
+    while (i < patchLines.length && !patchLines[i]!.startsWith('@@')) {
+      const line = patchLines[i]!;
+      if (line.startsWith('-')) {
+        beforeLines.push(line.slice(1));
+      } else if (line.startsWith('+')) {
+        headIdx += 1;
+      } else if (line.startsWith(' ')) {
+        beforeLines.push(line.slice(1));
+        headIdx += 1;
+      }
+      i += 1;
+    }
+  }
+
+  while (headIdx < headLines.length) {
+    beforeLines.push(headLines[headIdx]!);
+    headIdx += 1;
+  }
+
+  return beforeLines.join('\n');
+}
+
+export function createInitialWorkbenchState(): WorkbenchState {
   return {
     theme: 'sunlit',
-    mode: 'mode-a',
-    fixtureId: DEFAULT_FIXTURE_ID,
+    mode: 'live-pr',
     activeLayers: { L1: true, L2: true, L3: true, L4: true },
-    selectedFile: firstFile,
-    selectedFindingId: defaultFixture.report.findings[0]?.id ?? null,
-    drawerTab: 'autopsy',
+    selectedFile: '',
+    selectedFindingId: null,
     fileRailCollapsed: false,
     showImportModal: false,
     importedReport: null,
     importedFileName: null,
     liveRepair: EMPTY_LIVE_REPAIR,
-    modeB: {
+    livePr: {
       prUrl: '',
       loading: false,
       prMeta: null,
       limits: null,
       cache: null,
+      files: {},
+      beforeFiles: {},
+      specsDirFiles: {},
       diffText: '',
       report: null,
       elapsedMs: null,
@@ -142,31 +191,9 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         theme: nextTheme,
       };
     }
+
     case 'SET_THEME':
       return { ...state, theme: action.theme };
-
-    case 'SET_MODE':
-      return {
-        ...state,
-        mode: action.mode,
-        drawerTab: action.mode === 'mode-b' ? 'autopsy' : state.drawerTab,
-      };
-
-    case 'SELECT_FIXTURE': {
-      const fixture = CURATED_FIXTURE_MAP[action.fixtureId];
-      const firstFile = fixture.report.findings[0]?.file ?? Object.keys(fixture.files)[0] ?? '';
-      return {
-        ...state,
-        mode: 'mode-a',
-        fixtureId: action.fixtureId,
-        importedReport: null,
-        importedFileName: null,
-        liveRepair: EMPTY_LIVE_REPAIR,
-        selectedFile: firstFile,
-        selectedFindingId: fixture.report.findings[0]?.id ?? null,
-        drawerTab: 'autopsy',
-      };
-    }
 
     case 'TOGGLE_LAYER':
       return {
@@ -188,11 +215,7 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
         ...state,
         selectedFindingId: action.findingId,
         selectedFile: action.file ?? state.selectedFile,
-        drawerTab: 'autopsy',
       };
-
-    case 'SET_DRAWER_TAB':
-      return { ...state, drawerTab: action.tab };
 
     case 'TOGGLE_FILE_RAIL':
       return { ...state, fileRailCollapsed: !state.fileRailCollapsed };
@@ -201,10 +224,10 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       return { ...state, showImportModal: action.open };
 
     case 'SET_IMPORTED_REPORT': {
-      const firstFile = action.report.findings[0]?.file ?? state.selectedFile;
+      const firstFile = action.report.findings[0]?.file ?? '';
       return {
         ...state,
-        mode: 'mode-a',
+        mode: 'imported-report',
         importedReport: action.report,
         importedFileName: action.fileName,
         showImportModal: false,
@@ -217,13 +240,15 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
     }
 
     case 'CLEAR_IMPORTED_REPORT': {
-      const fixture = CURATED_FIXTURE_MAP[state.fixtureId];
+      const prFirstFile =
+        state.livePr.report?.findings[0]?.file ?? Object.keys(state.livePr.files)[0] ?? '';
       return {
         ...state,
+        mode: 'live-pr',
         importedReport: null,
         importedFileName: null,
-        selectedFile: fixture.report.findings[0]?.file ?? Object.keys(fixture.files)[0] ?? '',
-        selectedFindingId: fixture.report.findings[0]?.id ?? null,
+        selectedFile: prFirstFile,
+        selectedFindingId: state.livePr.report?.findings[0]?.id ?? null,
       };
     }
 
@@ -268,60 +293,67 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
       return {
         ...state,
         liveRepair: EMPTY_LIVE_REPAIR,
-        announcement: 'Fixture reset to original un-repaired state.',
+        announcement: 'Diff reset to original fetched PR files.',
       };
 
-    case 'MODE_B_SET_URL':
+    case 'LIVE_PR_SET_URL':
       return {
         ...state,
-        modeB: {
-          ...state.modeB,
+        livePr: {
+          ...state.livePr,
           prUrl: action.url,
           error: null,
         },
       };
 
-    case 'MODE_B_SCAN_START':
+    case 'LIVE_PR_SCAN_START':
       return {
         ...state,
-        mode: 'mode-b',
-        modeB: {
-          ...state.modeB,
+        mode: 'live-pr',
+        importedReport: null,
+        importedFileName: null,
+        liveRepair: EMPTY_LIVE_REPAIR,
+        livePr: {
+          ...state.livePr,
           loading: true,
           error: null,
           rateLimitedFallback: false,
         },
       };
 
-    case 'MODE_B_SCAN_SUCCESS': {
-      const firstFile = action.report.findings[0]?.file ?? '';
+    case 'LIVE_PR_SCAN_SUCCESS': {
+      const firstFile = action.report.findings[0]?.file ?? Object.keys(action.files)[0] ?? '';
       return {
         ...state,
-        mode: 'mode-b',
+        mode: 'live-pr',
         theme: 'uv',
         selectedFile: firstFile,
         selectedFindingId: action.report.findings[0]?.id ?? null,
-        modeB: {
-          ...state.modeB,
+        liveRepair: EMPTY_LIVE_REPAIR,
+        livePr: {
+          ...state.livePr,
           loading: false,
           prMeta: action.prMeta,
           limits: action.limits,
           cache: action.cache,
+          files: action.files,
+          beforeFiles: action.beforeFiles,
+          specsDirFiles: action.specsDirFiles,
           diffText: action.diffText,
           report: action.report,
           elapsedMs: action.elapsedMs,
           error: null,
           rateLimitedFallback: false,
         },
-        announcement: `Mode B live scan completed in ${action.elapsedMs}ms: ${action.report.summary.totalBlocking} findings detected.`,
+        announcement: `Live PR scan completed in ${action.elapsedMs}ms: ${action.report.summary.totalBlocking} findings detected.`,
       };
     }
 
-    case 'MODE_B_SCAN_ERROR':
+    case 'LIVE_PR_SCAN_ERROR':
       return {
         ...state,
-        modeB: {
-          ...state.modeB,
+        livePr: {
+          ...state.livePr,
           loading: false,
           error: action.error,
           rateLimitedFallback: Boolean(action.rateLimitedFallback),

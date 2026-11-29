@@ -1,18 +1,12 @@
 import React from 'react';
-import { CURATED_FIXTURES, type CuratedFixtureId } from '@fluorodiff/fixtures';
-import type { WorkbenchMode, WorkbenchTheme } from '../state/workbenchStore';
+import type { WorkbenchTheme } from '../state/workbenchStore';
 
 export interface TopForensicBarProps {
   theme: WorkbenchTheme;
-  mode: WorkbenchMode;
-  fixtureId: CuratedFixtureId;
-  ciBadge: string;
   blockingCount: number;
   prUrl: string;
-  modeBLoading: boolean;
+  prLoading: boolean;
   onToggleTheme: () => void;
-  onChangeMode: (mode: WorkbenchMode) => void;
-  onSelectFixture: (id: CuratedFixtureId) => void;
   onChangePrUrl: (url: string) => void;
   onSubmitPrScan: (e: React.FormEvent) => void;
   onOpenImport: () => void;
@@ -20,15 +14,10 @@ export interface TopForensicBarProps {
 
 export const TopForensicBar: React.FC<TopForensicBarProps> = ({
   theme,
-  mode,
-  fixtureId,
-  ciBadge,
   blockingCount,
   prUrl,
-  modeBLoading,
+  prLoading,
   onToggleTheme,
-  onChangeMode,
-  onSelectFixture,
   onChangePrUrl,
   onSubmitPrScan,
   onOpenImport,
@@ -43,67 +32,23 @@ export const TopForensicBar: React.FC<TopForensicBarProps> = ({
           <span>FluoroDiff</span>
         </div>
 
-        <div className="mode-tabs" role="tablist" aria-label="Workbench Analysis Mode">
-          <button
-            type="button"
-            role="tab"
-            className="mode-tab"
-            aria-selected={mode === 'mode-a'}
-            onClick={() => onChangeMode('mode-a')}
-          >
-            Mode A: Forensic
+        <form className="pr-url-form" onSubmit={onSubmitPrScan}>
+          <label htmlFor="pr-url-input" className="sr-only">
+            Public GitHub PR URL
+          </label>
+          <input
+            id="pr-url-input"
+            type="url"
+            className="pr-url-input"
+            placeholder="https://github.com/owner/repo/pull/123"
+            value={prUrl}
+            onChange={(e) => onChangePrUrl(e.target.value)}
+            required
+          />
+          <button type="submit" className="btn" disabled={prLoading || !prUrl.trim()}>
+            {prLoading ? 'Scanning…' : 'Scan Public PR'}
           </button>
-          <button
-            type="button"
-            role="tab"
-            className="mode-tab"
-            aria-selected={mode === 'mode-b'}
-            onClick={() => onChangeMode('mode-b')}
-          >
-            Mode B: Live PR Scan
-          </button>
-        </div>
-
-        {mode === 'mode-a' ? (
-          <>
-            <label htmlFor="fixture-selector" className="sr-only">
-              Select curated forensic fixture
-            </label>
-            <select
-              id="fixture-selector"
-              className="fixture-select"
-              value={fixtureId}
-              onChange={(e) => onSelectFixture(e.target.value as CuratedFixtureId)}
-            >
-              {CURATED_FIXTURES.map((f) => (
-                <option key={f.id} value={f.id}>
-                  PR #{f.prNumber} — {f.title}
-                </option>
-              ))}
-            </select>
-            <span className="ci-green-pill" title="GitHub Actions CI Status">
-              {ciBadge}
-            </span>
-          </>
-        ) : (
-          <form className="pr-url-form" onSubmit={onSubmitPrScan}>
-            <label htmlFor="pr-url-input" className="sr-only">
-              Public GitHub PR URL
-            </label>
-            <input
-              id="pr-url-input"
-              type="url"
-              className="pr-url-input"
-              placeholder="https://github.com/owner/repo/pull/123"
-              value={prUrl}
-              onChange={(e) => onChangePrUrl(e.target.value)}
-              required
-            />
-            <button type="submit" className="btn" disabled={modeBLoading || !prUrl.trim()}>
-              {modeBLoading ? 'Scanning…' : 'Scan Public PR'}
-            </button>
-          </form>
-        )}
+        </form>
       </div>
 
       <div className="bar-group">
