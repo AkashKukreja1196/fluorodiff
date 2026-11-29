@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build, Test & Kiro Compliance
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build all workspace packages
+        run: pnpm -r build
+
+      - name: Run workspace package tests
+        run: pnpm -r test
+
+      - name: Run root Vitest suite (unit + PBT)
+        run: pnpm test
+
+      - name: Validate committed .kiro/ schemas and hooks
+        run: node .kiro/hooks/scripts/validate-kiro-schemas.mjs
+
+      - name: Verify .gitignore never references .kiro
+        run: |
+          if grep -n "\.kiro" .gitignore; then
+            echo "::error::.gitignore must not match '\\.kiro' (M0 / Gate #5 compliance failure)."
+            exit 1
+          fi
+          echo "Verified: grep -n '\\.kiro' .gitignore returned 0 matches."

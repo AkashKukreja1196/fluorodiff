@@ -1,0 +1,86 @@
+name: Uptime Monitor (/api/health)
+
+# Scheduled synthetic uptime monitor for the Kiroween 2026 judging window
+# (live app availability required through January 29, 2027 1:00 PM PT).
+# Configure the repository variable FLUORODIFF_LIVE_URL (e.g. https://fluorodiff.pages.dev).
+
+on:
+  schedule:
+    # Poll every 6 hours throughout the judging window (through Jan 29, 2027)
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      live_url:
+        description: 'Optional override for FLUORODIFF_LIVE_URL'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  health-check:
+    name: Poll /api/health
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      FLUORODIFF_LIVE_URL: ${{ inputs.live_url || vars.FLUORODIFF_LIVE_URL }}
+      JUDGING_WINDOW_END_UTC: '2027-01-29T21:00:00Z'
+    steps:
+      - name: Check judging window and URL configuration
+        id: config
+        run: |
+          if [ -z "${FLUORODIFF_LIVE_URL}" ]; then
+            echo "::notice::FLUORODIFF_LIVE_URL repository variable is not set; skipping health probe."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          now_epoch=$(date -u +%s)
+          end_epoch=$(date -u -d "${JUDGING_WINDOW_END_UTC}" +%s)
+          if [ "$now_epoch" -gt "$end_epoch" ]; then
+            echo "::notice::Judging window ended (${JUDGING_WINDOW_END_UTC}); skipping scheduled probe."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          base_url="${FLUORODIFF_LIVE_URL%/}"
+          echo "health_url=${base_url}/api/health" >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Probe /api/health endpoint
+        if: steps.config.outputs.skip != 'true'
+        env:
+          HEALTH_URL: ${{ steps.config.outputs.health_url }}
+        run: |
+          echo "Probing ${HEALTH_URL}..."
+          body_file=$(mktemp)
+          http_code=$(curl --silent --show-error --location --max-time 15 \
+            --output "$body_file" --write-out "%{http_code}" "$HEALTH_URL")
+
+          echo "HTTP status: ${http_code}"
+          cat "$body_file"
+          echo ""
+
+          if [ "$http_code" -ne 200 ]; then
+            echo "::error::Expected HTTP 200 from ${HEALTH_URL}, got ${http_code}."
+            exit 1
+          fi
+
+          node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (!["ok", "degraded"].includes(data.status)) {
+              throw new Error(`Unexpected health status: ${data.status}`);
+            }
+            if (data.service !== "fluorodiff-web") {
+              throw new Error(`Unexpected service name: ${data.service}`);
+            }
+            if (data.inferenceCostUsd !== 0) {
+              throw new Error(`Expected inferenceCostUsd === 0, got ${data.inferenceCostUsd}`);
+            }
+            if (data.modes?.modeA !== "ready") {
+              throw new Error(`Expected modes.modeA === "ready", got ${data.modes?.modeA}`);
+            }
+            console.log(`Health OK: status=${data.status}, modeB=${data.modes?.modeB}, commit=${data.commitSha}`);
+          ' "$body_file"
