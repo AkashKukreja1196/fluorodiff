@@ -8,6 +8,7 @@ export interface LayerCapabilityStripProps {
   countsByLayer: Record<LayerId, number>;
   layerAvailability: FluoroReport['layerAvailability'];
   onToggleLayer: (layer: LayerId) => void;
+  onOpenImport?: () => void;
 }
 
 const ORDERED_PILLS: Array<{ layer: LayerId; shortcut: string }> = [
@@ -23,6 +24,7 @@ export const LayerCapabilityStrip: React.FC<LayerCapabilityStripProps> = ({
   countsByLayer,
   layerAvailability,
   onToggleLayer,
+  onOpenImport,
 }) => {
   return (
     <div className="layer-strip" role="region" aria-label="Forensic Layer Filters and Capabilities">
@@ -69,9 +71,23 @@ export const LayerCapabilityStrip: React.FC<LayerCapabilityStripProps> = ({
                 ? 'ACTIVE (.kiro/specs/ found)'
                 : 'UNAVAILABLE (No .kiro/specs/)'}
             </span>
-            <span className="cap-badge cap-unavailable" title={layerAvailability.L2.reason}>
-              ▲ L2: LOCAL ONLY · Drop FluoroReport.json
-            </span>
+            {onOpenImport ? (
+              <button
+                type="button"
+                className="cap-badge cap-unavailable cap-badge-btn"
+                onClick={onOpenImport}
+                title={`${layerAvailability.L2.reason} Run: npx fluorodiff scan --json > fluororeport.json`}
+              >
+                ▲ L2: LOCAL ONLY · Run <code>npx fluorodiff scan --json</code>
+              </button>
+            ) : (
+              <span
+                className="cap-badge cap-unavailable"
+                title={`${layerAvailability.L2.reason} Run: npx fluorodiff scan --json > fluororeport.json`}
+              >
+                ▲ L2: LOCAL ONLY · Run <code>npx fluorodiff scan --json</code>
+              </span>
+            )}
           </>
         ) : (
           <>

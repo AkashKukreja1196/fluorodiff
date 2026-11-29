@@ -29,7 +29,7 @@ export interface GitHubPrProxyResponse {
     totalMatchingFiles: number;
     skippedFiles: Array<{
       path: string;
-      reason: 'oversized' | 'minified' | 'binary' | 'cap_reached';
+      reason: 'oversized' | 'minified' | 'binary' | 'cap_reached' | 'fetch_failed';
     }>;
   };
   cache: {

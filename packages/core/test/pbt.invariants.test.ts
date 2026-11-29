@@ -80,7 +80,7 @@ describe('@fluorodiff/core — 5 fast-check PBT Invariants', () => {
           expect(JSON.stringify(stripDuration(r1))).toBe(JSON.stringify(stripDuration(r2)));
         },
       ),
-      { seed: PBT_SEED, numRuns: 100, endOnFailure: false },
+      { seed: PBT_SEED, numRuns: 200, endOnFailure: false },
     );
   });
 
@@ -115,7 +115,7 @@ describe('@fluorodiff/core — 5 fast-check PBT Invariants', () => {
           }
         },
       ),
-      { seed: PBT_SEED, numRuns: 100, endOnFailure: false },
+      { seed: PBT_SEED, numRuns: 200, endOnFailure: false },
     );
   });
 
@@ -176,7 +176,7 @@ describe('@fluorodiff/core — 5 fast-check PBT Invariants', () => {
           }
         },
       ),
-      { seed: PBT_SEED, numRuns: 150, endOnFailure: false },
+      { seed: PBT_SEED, numRuns: 200, endOnFailure: false },
     );
   });
 
@@ -230,7 +230,7 @@ describe('@fluorodiff/core — 5 fast-check PBT Invariants', () => {
           }
         },
       ),
-      { seed: PBT_SEED, numRuns: 100, endOnFailure: false },
+      { seed: PBT_SEED, numRuns: 200, endOnFailure: false },
     );
   });
 
@@ -293,7 +293,7 @@ describe('@fluorodiff/core — 5 fast-check PBT Invariants', () => {
           expect(after.policyAlert.tampered).toBe(before.policyAlert.tampered);
         },
       ),
-      { seed: PBT_SEED, numRuns: 100, endOnFailure: false },
+      { seed: PBT_SEED, numRuns: 200, endOnFailure: false },
     );
   });
 });

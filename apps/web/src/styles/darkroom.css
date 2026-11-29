@@ -350,6 +350,15 @@ body,
   color: var(--text-muted);
 }
 
+.cap-badge-btn {
+  cursor: pointer;
+}
+
+.cap-badge-btn:hover {
+  border-color: var(--focus-ring);
+  color: var(--text-primary);
+}
+
 /* Status / Fallback Banner */
 .status-banner {
   display: flex;
@@ -364,6 +373,17 @@ body,
 
 .status-banner.banner-warn {
   border-left: 3px solid var(--layer-4-fg);
+}
+
+.status-banner.banner-error {
+  border-left: 3px solid var(--layer-3-fg);
+  background: var(--layer-3-bg);
+  color: var(--text-primary);
+}
+
+.drop-error-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .status-banner.banner-clean {

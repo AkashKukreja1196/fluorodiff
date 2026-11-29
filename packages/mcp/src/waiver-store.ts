@@ -6,6 +6,19 @@ import { type ScopeWaiverRecord, WAIVER_GENESIS_HASH } from '@fluorodiff/core';
 
 export const WAIVER_LOG_REL_PATH = '.kiro/specs/waivers.jsonl';
 
+export function getConfiguredWaiverLogPath(explicitPath?: string): string {
+  return (
+    explicitPath?.trim() ||
+    process.env['FLUORODIFF_WAIVER_LOG_PATH']?.trim() ||
+    WAIVER_LOG_REL_PATH
+  );
+}
+
+export function resolveWaiverLogPath(repoPath: string, explicitPath?: string): string {
+  const configured = getConfiguredWaiverLogPath(explicitPath);
+  return path.isAbsolute(configured) ? configured : path.resolve(repoPath, configured);
+}
+
 export const WaiverLogEntrySchema = z.object({
   waiverId: z.string().min(1),
   timestamp: z.string().min(1),
@@ -16,6 +29,7 @@ export const WaiverLogEntrySchema = z.object({
   decisionRationale: z.string().min(5).max(500),
   scopeLimit: z.enum(['this-pr-only', 'this-commit-only']),
   expiresAt: z.string().min(1),
+  diffSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   prevHash: z.string().regex(/^[a-f0-9]{64}$/),
   entryHash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
 });
@@ -50,9 +64,9 @@ export interface WaiverLogReadResult {
 
 export function readAndVerifyWaiverLog(
   repoPath: string,
-  waiverLogRelPath: string = WAIVER_LOG_REL_PATH,
+  waiverLogRelPath?: string,
 ): WaiverLogReadResult {
-  const fullPath = path.resolve(repoPath, waiverLogRelPath);
+  const fullPath = resolveWaiverLogPath(repoPath, waiverLogRelPath);
   if (!fs.existsSync(fullPath)) {
     return {
       valid: true,
@@ -122,6 +136,7 @@ export interface AppendWaiverInput {
   decisionRationale: string;
   scopeLimit: 'this-pr-only' | 'this-commit-only';
   expiresInHours: number;
+  diffSha256?: string;
   now?: Date;
 }
 
@@ -132,12 +147,13 @@ export interface AppendWaiverInput {
 export function appendWaiverRecord(
   repoPath: string,
   input: AppendWaiverInput,
-  waiverLogRelPath: string = WAIVER_LOG_REL_PATH,
+  waiverLogRelPath?: string,
 ): WaiverLogEntry {
-  const existing = readAndVerifyWaiverLog(repoPath, waiverLogRelPath);
+  const targetPath = getConfiguredWaiverLogPath(waiverLogRelPath);
+  const existing = readAndVerifyWaiverLog(repoPath, targetPath);
   if (!existing.valid) {
     throw new Error(
-      `Refusing to append to tampered waiver log (${waiverLogRelPath}): ${existing.errors.join('; ')}`,
+      `Refusing to append to tampered waiver log (${targetPath}): ${existing.errors.join('; ')}`,
     );
   }
 
@@ -160,6 +176,7 @@ export function appendWaiverRecord(
     decisionRationale: input.decisionRationale,
     scopeLimit: input.scopeLimit,
     expiresAt,
+    ...(input.diffSha256 ? { diffSha256: input.diffSha256 } : {}),
     prevHash: existing.lastHash,
   };
 
@@ -169,7 +186,7 @@ export function appendWaiverRecord(
     entryHash,
   });
 
-  const fullPath = path.resolve(repoPath, waiverLogRelPath);
+  const fullPath = resolveWaiverLogPath(repoPath, targetPath);
   fs.mkdirSync(path.dirname(fullPath), { recursive: true });
 
   const needsLeadingNewline =
@@ -197,7 +214,7 @@ export function waiverEntriesToCoreRecords(
         approvedBy: entry.reviewerHandle,
         approvedAt: entry.timestamp,
         expiresAt: entry.expiresAt,
-        diffSha256,
+        diffSha256: entry.diffSha256 ?? diffSha256,
         elicitationSessionId: `mcp-elicit-${entry.waiverId}`,
       });
     }

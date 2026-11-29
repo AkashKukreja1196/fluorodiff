@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import type { Finding, TaintHop } from '@fluorodiff/core/schema';
 
 export interface TaintAutopsyStripProps {
@@ -7,10 +7,39 @@ export interface TaintAutopsyStripProps {
   onJumpToLocation: (file: string, line: number, col: number) => void;
 }
 
-function getStageLabel(hop: TaintHop, index: number): string {
+export function getStageLabel(hop: TaintHop, index: number): string {
   if (hop.kind === 'source') return 'SOURCE';
   if (hop.kind === 'sink') return 'SINK';
   return `HOP ${index}`;
+}
+
+export function getNextRovingIndex(
+  currentIndex: number,
+  key: string,
+  totalHops: number,
+): number | null {
+  if (totalHops <= 0) return null;
+  if (key === 'ArrowRight') {
+    return (currentIndex + 1) % totalHops;
+  }
+  if (key === 'ArrowLeft') {
+    return (currentIndex - 1 + totalHops) % totalHops;
+  }
+  if (key === 'Home') {
+    return 0;
+  }
+  if (key === 'End') {
+    return totalHops - 1;
+  }
+  return null;
+}
+
+export function getRemediationGuidance(finding: Pick<Finding, 'remediation' | 'ruleId'>): string {
+  const trimmed = finding.remediation.trim();
+  if (trimmed.length > 0) {
+    return trimmed;
+  }
+  return `Validate and sanitize untrusted input before reaching the sink (${finding.ruleId}).`;
 }
 
 export const TaintAutopsyStrip: React.FC<TaintAutopsyStripProps> = ({
@@ -20,18 +49,19 @@ export const TaintAutopsyStrip: React.FC<TaintAutopsyStripProps> = ({
 }) => {
   const hops = finding.taintTrace ?? [];
   const cardRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [activeIndex, setActiveIndex] = useState(0);
 
   if (hops.length < 2) return null;
 
+  const focusedIndex = activeIndex < hops.length ? activeIndex : 0;
+  const remediationGuidance = getRemediationGuidance(finding);
+
   const handleKeyDown = (e: React.KeyboardEvent, idx: number): void => {
-    if (e.key === 'ArrowRight') {
+    const nextIdx = getNextRovingIndex(idx, e.key, hops.length);
+    if (nextIdx !== null) {
       e.preventDefault();
-      const next = (idx + 1) % hops.length;
-      cardRefs.current[next]?.focus();
-    } else if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      const prev = (idx - 1 + hops.length) % hops.length;
-      cardRefs.current[prev]?.focus();
+      setActiveIndex(nextIdx);
+      cardRefs.current[nextIdx]?.focus();
     }
   };
 
@@ -46,8 +76,13 @@ export const TaintAutopsyStrip: React.FC<TaintAutopsyStripProps> = ({
               }}
               type="button"
               role="listitem"
+              tabIndex={idx === focusedIndex ? 0 : -1}
               className="taint-node-card"
-              onClick={() => onJumpToLocation(hop.file, hop.line, hop.column)}
+              onFocus={() => setActiveIndex(idx)}
+              onClick={() => {
+                setActiveIndex(idx);
+                onJumpToLocation(hop.file, hop.line, hop.column);
+              }}
               onKeyDown={(e) => handleKeyDown(e, idx)}
               title={`Jump to ${hop.file}:${hop.line}:${hop.column} — ${hop.snippet}`}
             >
@@ -72,10 +107,7 @@ export const TaintAutopsyStrip: React.FC<TaintAutopsyStripProps> = ({
       </div>
 
       <div className="taint-strip-footer">
-        <span>
-          ⚠ Missing Sanitizer: <code>zod.parse()</code> | <code>parameterized query</code> |{' '}
-          <code>DOMPurify.sanitize()</code>
-        </span>
+        <span>⚠ Remediation: {remediationGuidance}</span>
         {analysisMode === 'syntactic_intra_pr' && (
           <span className="cap-badge">Syntactic symbol</span>
         )}

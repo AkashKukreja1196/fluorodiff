@@ -1,4 +1,4 @@
-import { createSharedAnalysisContext } from './compiler/program.js';
+import { createSharedAnalysisContext, isDeadlineExceeded } from './compiler/program.js';
 import { canonicalStringify, sha256Hex } from './hash.js';
 import { parseKiroSpecs, runLayer1Scope } from './layers/layer1-scope.js';
 import { runLayer2Coverage } from './layers/layer2-coverage.js';
@@ -98,7 +98,15 @@ export async function runAnalysis(rawInput: FullRepoAnalyzeInput): Promise<Fluor
     runLayer2Coverage(ctx),
     runLayer4Bypass(ctx),
   ]);
-  const l3 = await runLayer3Taint(ctx, l1.contract);
+  const l3 = isDeadlineExceeded(ctx)
+    ? {
+        findings: [] as Finding[],
+        availability: {
+          status: 'degraded' as const,
+          reason: `Skipped: analysis deadline exceeded (${ctx.limits.timeoutMs}ms)`,
+        },
+      }
+    : await runLayer3Taint(ctx, l1.contract);
 
   // Empty diff strictly yields 0 findings and 0 lineStacks (Invariant 2)
   const allFindings: Finding[] = ctx.diffIndex.isEmpty

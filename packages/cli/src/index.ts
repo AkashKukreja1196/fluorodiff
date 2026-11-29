@@ -17,7 +17,7 @@ import {
   EXIT_ERROR,
   runScanCommand,
 } from './scan.js';
-import { loadAndVerifyWaiverLog } from './waivers.js';
+import { verifyWaiversWithReport } from './waivers.js';
 
 export * from './waivers.js';
 export * from './repo-loader.js';
@@ -43,7 +43,7 @@ export function createCliProgram(): Command {
     .option('--diff-file <path>', 'Read unified diff from a file instead of running git diff')
     .option('--contract <path>', 'Path to .kiro/specs/fluorodiff-contract.json', '.kiro/specs/fluorodiff-contract.json')
     .option('--lcov <path>', 'Optional path to Vitest v8 lcov.info for Layer 2')
-    .option('--waivers <path>', 'Path to .kiro/specs/waivers.jsonl', '.kiro/specs/waivers.jsonl')
+    .option('--waivers <path>', 'Path to waivers.jsonl (defaults to FLUORODIFF_WAIVER_LOG_PATH or .kiro/specs/waivers.jsonl)')
     .option('--mode <mode>', 'Analysis mode: mode-a | mode-b', 'mode-a')
     .option('--format <format>', 'Output format: json | text', 'json')
     .option('--out <path>', 'Write FluoroReport JSON to file')
@@ -118,11 +118,14 @@ export function createCliProgram(): Command {
   program
     .command('verify-waivers')
     .description('Verify SHA-256 hash-chain integrity of .kiro/specs/waivers.jsonl')
-    .option('--waivers <path>', 'Path to waivers.jsonl', '.kiro/specs/waivers.jsonl')
-    .option('--report <path>', 'Optional FluoroReport JSON path for context')
+    .option('--waivers <path>', 'Path to waivers.jsonl (defaults to FLUORODIFF_WAIVER_LOG_PATH or .kiro/specs/waivers.jsonl)')
+    .option('--report <path>', 'Optional FluoroReport JSON path to cross-check waiver IDs and diffSha256')
     .action((opts) => {
-      const resolved = path.resolve(opts.waivers);
-      const res = loadAndVerifyWaiverLog(resolved);
+      const res = verifyWaiversWithReport({
+        waiversPath: opts.waivers,
+        reportPath: opts.report,
+        cwd: process.cwd(),
+      });
       if (!res.valid) {
         process.stderr.write(`WAIVER_CHAIN_INVALID:\n${res.errors.join('\n')}\n`);
         process.exitCode = EXIT_ERROR;

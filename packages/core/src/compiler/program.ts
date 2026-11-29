@@ -44,6 +44,21 @@ export interface SharedAnalysisContext {
   deadlineMs: number;
 }
 
+/**
+ * Checks whether the analysis context has exceeded its configured deadline.
+ * Marks `ctx.truncated` and `ctx.truncatedReason` on first timeout.
+ */
+export function isDeadlineExceeded(ctx: SharedAnalysisContext): boolean {
+  if (Date.now() > ctx.deadlineMs) {
+    if (!ctx.truncated) {
+      ctx.truncated = true;
+      ctx.truncatedReason = `Analysis deadline exceeded (${ctx.limits.timeoutMs}ms)`;
+    }
+    return true;
+  }
+  return false;
+}
+
 function getScriptKind(fileName: string): ts.ScriptKind {
   const lower = fileName.toLowerCase();
   if (lower.endsWith('.tsx')) return ts.ScriptKind.TSX;
@@ -226,6 +241,11 @@ export async function createSharedAnalysisContext(
   // Parse all TS/JS files once into ts.SourceFile
   const sourceFiles = new Map<string, ts.SourceFile>();
   for (const [filePath, content] of files.entries()) {
+    if (Date.now() > deadlineMs) {
+      truncated = true;
+      truncatedReason = `Analysis deadline exceeded (${limits.timeoutMs}ms)`;
+      break;
+    }
     if (!isTypeScriptOrJsFile(filePath)) continue;
     const sf = ts.createSourceFile(
       filePath,

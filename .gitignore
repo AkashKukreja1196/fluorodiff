@@ -21,4 +21,4 @@ coverage/
 npm-debug.log*
 pnpm-debug.log*
 
-# NOTE: NEVER ignore .kiro/ — required at repo root for Kiroween 2026!
+# NOTE: NEVER ignore the Kiro workspace directory — required at repo root for Kiroween 2026!

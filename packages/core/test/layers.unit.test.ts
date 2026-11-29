@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   analyzeFullRepo,
   analyzeStaticPr,
@@ -146,6 +146,26 @@ describe('@fluorodiff/core — Layer 1 (Out-of-Scope Bloat & Policy Guard)', () 
     expect(report.policyAlert.blockedByDefault).toBe(true);
     expect(report.policyAlert.files).toContain('.kiro/specs/fluorodiff-contract.json');
     expect(report.findings.some((f) => f.ruleId === 'FD-L1-02')).toBe(true);
+  });
+
+  it('Zod-validates fluorodiff-contract.json and reports schema errors instead of silent catch', async () => {
+    const invalidContract = JSON.stringify({
+      version: '1.0.0',
+      scopeRules: {
+        allowOneHopImports: 'not-a-boolean',
+      },
+    });
+    const src = `export const x = 1;\n`;
+
+    const report = await analyzeFullRepo({
+      mode: 'mode-a',
+      diffText: makeAddDiff('src/a.ts', src),
+      files: { 'src/a.ts': src },
+      specsDirFiles: { '.kiro/specs/fluorodiff-contract.json': invalidContract },
+    });
+
+    expect(report.layerAvailability.L1.status).toBe('degraded');
+    expect(report.layerAvailability.L1.reason).toContain('Invalid contract schema');
   });
 });
 
@@ -311,6 +331,140 @@ describe('@fluorodiff/core — Layer 3 (Bounded Interprocedural Compiler Taint)'
     const finding = report.findings.find((f) => f.ruleId === 'FD-L3-01');
     expect(finding).toBeDefined();
     expect(finding?.confidence).toBe('medium');
+  });
+
+  it('propagates taint through JSON.parse(req.body) instead of treating it as a sanitizer', async () => {
+    const src = [
+      'export function handleWebhook(req: any) {',
+      '  const parsed = JSON.parse(req.body);',
+      '  return eval(parsed.expr);',
+      '}',
+    ].join('\n');
+
+    const report = await analyzeFullRepo({
+      mode: 'mode-a',
+      diffText: makeAddDiff('src/webhook.ts', src),
+      files: { 'src/webhook.ts': src },
+    });
+
+    const finding = report.findings.find((f) => f.ruleId === 'FD-L3-02');
+    expect(finding).toBeDefined();
+    expect(finding?.taintTrace?.some((h) => h.symbol === 'JSON.parse')).toBe(true);
+  });
+
+  it('propagates taint assignments out of try/catch/finally and loop bodies into outer env', async () => {
+    const src = [
+      'export function runFromBlocks(req: any, db: any) {',
+      '  let cmd = "safe";',
+      '  try {',
+      '    cmd = req.body.cmd;',
+      '  } catch (err) {',
+      '    throw err;',
+      '  }',
+      '  child_process.execSync(cmd);',
+      '',
+      '  let query = "SELECT * FROM t WHERE id IN (";',
+      '  for (const part of req.body.parts) {',
+      '    query = query + part;',
+      '  }',
+      '  db.query(query);',
+      '}',
+    ].join('\n');
+
+    const report = await analyzeFullRepo({
+      mode: 'mode-a',
+      diffText: makeAddDiff('src/control-flow.ts', src),
+      files: { 'src/control-flow.ts': src },
+    });
+
+    expect(report.findings.some((f) => f.ruleId === 'FD-L3-01')).toBe(true);
+    expect(report.findings.some((f) => f.ruleId === 'FD-L3-03')).toBe(true);
+  });
+
+  it('wires contract.customSinks from fluorodiff-contract.json into Layer 3 taint analysis', async () => {
+    const src = [
+      'export function dispatch(req: any, sandbox: any) {',
+      '  const payload = req.body.script;',
+      '  return sandbox.execUntrusted(payload);',
+      '}',
+    ].join('\n');
+
+    const contractWithCustomSink = JSON.stringify({
+      version: '1.0.0',
+      scope: { include: ['src/**/*.ts'] },
+      taintContract: {
+        sinks: [
+          {
+            id: 'sandbox-exec',
+            ruleId: 'FD-L3-CUSTOM-01',
+            pattern: 'sandbox.(execUntrusted|runRaw)',
+            severity: 'high',
+          },
+        ],
+      },
+    });
+
+    const report = await analyzeFullRepo({
+      mode: 'mode-a',
+      diffText: makeAddDiff('src/dispatch.ts', src),
+      files: { 'src/dispatch.ts': src },
+      specsDirFiles: { '.kiro/specs/fluorodiff-contract.json': contractWithCustomSink },
+    });
+
+    const customFinding = report.findings.find((f) => f.ruleId === 'FD-L3-CUSTOM-01');
+    expect(customFinding).toBeDefined();
+    expect(customFinding?.severity).toBe('high');
+    expect(customFinding?.taintTrace?.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('restricts process.env.* taint to shell/SQL/eval sinks and excludes XSS/SSRF', async () => {
+    const src = [
+      'export function useEnv(el: any, db: any) {',
+      '  const apiUrl = process.env.API_URL;',
+      '  fetch(apiUrl);',
+      '  el.innerHTML = process.env.BANNER_HTML;',
+      '  child_process.execSync(process.env.SHELL_CMD);',
+      '  eval(process.env.EVAL_EXPR);',
+      '  db.query(`SELECT * FROM ${process.env.TABLE_NAME}`);',
+      '}',
+    ].join('\n');
+
+    const report = await analyzeFullRepo({
+      mode: 'mode-a',
+      diffText: makeAddDiff('src/env.ts', src),
+      files: { 'src/env.ts': src },
+    });
+
+    const l3Rules = new Set(report.findings.filter((f) => f.layer === 'L3').map((f) => f.ruleId));
+    expect(l3Rules.has('FD-L3-01')).toBe(true);
+    expect(l3Rules.has('FD-L3-02')).toBe(true);
+    expect(l3Rules.has('FD-L3-03')).toBe(true);
+    expect(l3Rules.has('FD-L3-04')).toBe(false);
+    expect(l3Rules.has('FD-L3-06')).toBe(false);
+  });
+
+  it('enforces ctx.deadlineMs and marks report truncated when analysis deadline is exceeded', async () => {
+    const src = `export function f(req: any) { return eval(req.body.x); }\n`;
+    let callCount = 0;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => {
+      callCount += 1;
+      // First two calls (engine startMs + context deadlineMs) return 1000; subsequent checks jump past deadline
+      return callCount <= 2 ? 1000 : 100_000;
+    });
+
+    try {
+      const report = await analyzeFullRepo({
+        mode: 'mode-a',
+        diffText: makeAddDiff('src/timeout.ts', src),
+        files: { 'src/timeout.ts': src },
+        limits: { timeoutMs: 500 },
+      });
+
+      expect(report.truncated).toBe(true);
+      expect(report.truncatedReason).toContain('Analysis deadline exceeded');
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
 

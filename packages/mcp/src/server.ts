@@ -4,7 +4,7 @@ import { FluoroReportSchema, normalizeRepoPath } from '@fluorodiff/core';
 import { scanRepoForMcp } from './repo-scanner.js';
 import {
   appendWaiverRecord,
-  WAIVER_LOG_REL_PATH,
+  getConfiguredWaiverLogPath,
 } from './waiver-store.js';
 
 export const ScanPrFluorescenceInputSchema = z
@@ -135,7 +135,7 @@ export function createFluoroDiffMcpServer(): McpServer {
           status: 'unsupported-client' as const,
           waiverId: null,
           entryHash: null,
-          waiverLogPath: WAIVER_LOG_REL_PATH,
+          waiverLogPath: getConfiguredWaiverLogPath(),
         };
         return {
           content: [{ type: 'text' as const, text: JSON.stringify(result) }],
@@ -189,7 +189,7 @@ export function createFluoroDiffMcpServer(): McpServer {
           status: 'declined' as const,
           waiverId: null,
           entryHash: null,
-          waiverLogPath: WAIVER_LOG_REL_PATH,
+          waiverLogPath: getConfiguredWaiverLogPath(),
         };
         return {
           content: [{ type: 'text' as const, text: JSON.stringify(result) }],
@@ -202,7 +202,7 @@ export function createFluoroDiffMcpServer(): McpServer {
           status: 'cancelled' as const,
           waiverId: null,
           entryHash: null,
-          waiverLogPath: WAIVER_LOG_REL_PATH,
+          waiverLogPath: getConfiguredWaiverLogPath(),
         };
         return {
           content: [{ type: 'text' as const, text: JSON.stringify(result) }],
@@ -227,7 +227,7 @@ export function createFluoroDiffMcpServer(): McpServer {
         status: 'approved' as const,
         waiverId: record.waiverId,
         entryHash: record.entryHash,
-        waiverLogPath: WAIVER_LOG_REL_PATH,
+        waiverLogPath: getConfiguredWaiverLogPath(),
       };
 
       return {

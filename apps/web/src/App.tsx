@@ -28,6 +28,10 @@ export const App: React.FC = () => {
     null,
   );
   const [globalDragActive, setGlobalDragActive] = useState(false);
+  const [dropErrorToast, setDropErrorToast] = useState<{
+    fileName: string;
+    errors: string[];
+  } | null>(null);
 
   const currentFixture = CURATED_FIXTURE_MAP[state.fixtureId];
 
@@ -166,16 +170,33 @@ export const App: React.FC = () => {
       dragCounter = 0;
       setGlobalDragActive(false);
       const file = e.dataTransfer?.files?.[0];
-      if (!file || !file.name.endsWith('.json')) return;
+      if (!file) return;
+      if (!file.name.toLowerCase().endsWith('.json')) {
+        const msg = 'Only .json FluoroReport files are supported.';
+        setDropErrorToast({ fileName: file.name, errors: [msg] });
+        dispatch({ type: 'SET_ANNOUNCEMENT', text: `Import failed for ${file.name}: ${msg}` });
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         const text = typeof reader.result === 'string' ? reader.result : '';
         const res = validateFluoroReportText(text);
         if (res.ok) {
+          setDropErrorToast(null);
           dispatch({ type: 'SET_IMPORTED_REPORT', report: res.report, fileName: file.name });
         } else {
-          dispatch({ type: 'SET_IMPORT_MODAL', open: true });
+          const topErrors = res.errors.slice(0, 3);
+          setDropErrorToast({ fileName: file.name, errors: topErrors });
+          dispatch({
+            type: 'SET_ANNOUNCEMENT',
+            text: `Invalid FluoroReport JSON in ${file.name}: ${topErrors.join('; ')}`,
+          });
         }
+      };
+      reader.onerror = () => {
+        const msg = 'Unable to read dropped file locally.';
+        setDropErrorToast({ fileName: file.name, errors: [msg] });
+        dispatch({ type: 'SET_ANNOUNCEMENT', text: `Import failed for ${file.name}: ${msg}` });
       };
       reader.readAsText(file);
     };
@@ -336,7 +357,37 @@ export const App: React.FC = () => {
         countsByLayer={countsByLayer}
         layerAvailability={activeReport?.layerAvailability ?? DEFAULT_MODE_B_AVAILABILITY}
         onToggleLayer={(layer) => dispatch({ type: 'TOGGLE_LAYER', layer })}
+        onOpenImport={() => dispatch({ type: 'SET_IMPORT_MODAL', open: true })}
       />
+
+      {dropErrorToast && (
+        <div className="status-banner banner-error" role="alert">
+          <div className="drop-error-content">
+            <strong>Invalid FluoroReport JSON ({dropErrorToast.fileName}):</strong>{' '}
+            <span>{dropErrorToast.errors.join(' · ')}</span>
+          </div>
+          <div className="bar-group">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setDropErrorToast(null);
+                dispatch({ type: 'SET_IMPORT_MODAL', open: true });
+              }}
+            >
+              Open Import Modal
+            </button>
+            <button
+              type="button"
+              className="btn"
+              aria-label="Dismiss invalid JSON error"
+              onClick={() => setDropErrorToast(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {state.importedReport && (
         <div className="status-banner banner-clean">

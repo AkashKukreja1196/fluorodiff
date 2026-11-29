@@ -22,6 +22,7 @@ import {
   runScanCommand,
   scanLinesForSecrets,
   shannonEntropy,
+  verifyWaiversWithReport,
 } from '../src/index.js';
 
 const tempDirs: string[] = [];
@@ -205,6 +206,96 @@ describe('@fluorodiff/cli scan command exit codes', () => {
     expect(after.report?.summary.totalBlocking).toBe(0);
     expect(after.report?.summary.totalWaived).toBe(1);
     expect(after.report?.waivedAuditLog).toHaveLength(1);
+  });
+
+  it('honors FLUORODIFF_WAIVER_LOG_PATH and cross-checks --report diffSha256 in verifyWaiversWithReport', async () => {
+    const repo = createTempGitRepo();
+    fs.mkdirSync(path.join(repo, 'other'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'other', 'helper.ts'), 'export const v = 1;\n', 'utf8');
+    execFileSync('git', ['add', 'other/helper.ts'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'add helper'], { cwd: repo, stdio: 'ignore' });
+
+    fs.writeFileSync(path.join(repo, 'other', 'helper.ts'), 'export const v = 2;\n', 'utf8');
+    const preScan = await runScanCommand({ repoRoot: repo, base: 'HEAD', head: 'WORKTREE' });
+    const diffSha256 = preScan.report!.diffSha256;
+
+    const customWaiverPath = path.join(repo, 'custom-waivers.jsonl');
+    const body = {
+      waiverId: 'wvr_ENV_001',
+      timestamp: '2026-11-26T12:00:00Z',
+      prRef: 'PR-600',
+      featureSpecId: 'core-feature',
+      files: ['other/helper.ts'],
+      reviewerHandle: '@akash',
+      decisionRationale: 'Approved via FLUORODIFF_WAIVER_LOG_PATH custom location.',
+      scopeLimit: 'this-pr-only' as const,
+      expiresAt: '2027-01-31T00:00:00Z',
+      diffSha256,
+      prevHash: WAIVER_GENESIS_HASH,
+    };
+    const entry = { ...body, entryHash: computeCanonicalWaiverEntryHash(body) };
+    fs.writeFileSync(customWaiverPath, `${JSON.stringify(entry)}\n`, 'utf8');
+
+    const prevEnv = process.env['FLUORODIFF_WAIVER_LOG_PATH'];
+    process.env['FLUORODIFF_WAIVER_LOG_PATH'] = customWaiverPath;
+    try {
+      const reportPath = path.join(repo, 'report.json');
+      const scanWithEnv = await runScanCommand({
+        repoRoot: repo,
+        base: 'HEAD',
+        head: 'WORKTREE',
+        out: reportPath,
+      });
+      expect(scanWithEnv.exitCode).toBe(EXIT_CLEAN);
+      expect(scanWithEnv.report?.summary.totalWaived).toBe(1);
+
+      // Matching diffSha256 passes
+      const verified = verifyWaiversWithReport({ reportPath, cwd: repo });
+      expect(verified.valid).toBe(true);
+      expect(verified.entries).toHaveLength(1);
+
+      // Mismatched diffSha256 fails closed
+      const tamperedReport = {
+        ...scanWithEnv.report!,
+        diffSha256: 'f'.repeat(64),
+      };
+      const mismatchedReportPath = path.join(repo, 'report-mismatch.json');
+      fs.writeFileSync(mismatchedReportPath, JSON.stringify(tamperedReport), 'utf8');
+      const mismatchRes = verifyWaiversWithReport({
+        reportPath: mismatchedReportPath,
+        cwd: repo,
+      });
+      expect(mismatchRes.valid).toBe(false);
+      expect(mismatchRes.errors.some((e) => e.includes('diffSha256 mismatch'))).toBe(true);
+
+      // Unknown waiverId referenced by report fails closed
+      const unknownWaiverReport = {
+        ...scanWithEnv.report!,
+        waivedAuditLog: [
+          {
+            waiverId: 'wvr_UNKNOWN_999',
+            file: 'other/helper.ts',
+            approvedBy: '@ghost',
+            reason: 'Forged waiver',
+            elicitationSessionId: 'mcp-elicit-forged',
+          },
+        ],
+      };
+      const unknownReportPath = path.join(repo, 'report-unknown.json');
+      fs.writeFileSync(unknownReportPath, JSON.stringify(unknownWaiverReport), 'utf8');
+      const unknownRes = verifyWaiversWithReport({
+        reportPath: unknownReportPath,
+        cwd: repo,
+      });
+      expect(unknownRes.valid).toBe(false);
+      expect(unknownRes.errors.some((e) => e.includes('unknown waiverId'))).toBe(true);
+    } finally {
+      if (prevEnv === undefined) {
+        delete process.env['FLUORODIFF_WAIVER_LOG_PATH'];
+      } else {
+        process.env['FLUORODIFF_WAIVER_LOG_PATH'] = prevEnv;
+      }
+    }
   });
 });
 

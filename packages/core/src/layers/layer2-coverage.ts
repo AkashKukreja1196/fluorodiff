@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import type { SharedAnalysisContext } from '../compiler/program.js';
+import { isDeadlineExceeded, type SharedAnalysisContext } from '../compiler/program.js';
 import { isTestFile, normalizeRepoPath } from '../compiler/path.js';
 import { computeFindingId } from '../hash.js';
 import type { Finding, LayerAvailability } from '../schema/report.js';
@@ -238,6 +238,7 @@ function buildTestProfiles(ctx: SharedAnalysisContext): TestFileProfile[] {
   const profiles: TestFileProfile[] = [];
 
   for (const [file, sf] of ctx.sourceFiles.entries()) {
+    if (isDeadlineExceeded(ctx)) break;
     if (!isTestFile(file)) continue;
 
     const importedTargets = new Set<string>();
@@ -332,6 +333,7 @@ export async function runLayer2Coverage(ctx: SharedAnalysisContext): Promise<Lay
   const findings: Finding[] = [];
 
   for (const file of ctx.diffIndex.orderedFiles) {
+    if (isDeadlineExceeded(ctx)) break;
     if (isTestFile(file)) continue;
     const content = ctx.files.get(file);
     if (content === undefined) continue;

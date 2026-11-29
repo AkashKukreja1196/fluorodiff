@@ -273,4 +273,81 @@ describe('@fluorodiff/mcp server integration', () => {
     await client.close();
     await mcpServer.close();
   });
+
+  it('honors FLUORODIFF_WAIVER_LOG_PATH for both elicit_scope_waiver writing and scan_pr_fluorescence reading', async () => {
+    const repo = createTempGitRepo();
+    const customRelPath = 'custom-audit/waivers.jsonl';
+    const prevEnv = process.env['FLUORODIFF_WAIVER_LOG_PATH'];
+    process.env['FLUORODIFF_WAIVER_LOG_PATH'] = customRelPath;
+
+    const mcpServer = createFluoroDiffMcpServer();
+    const client = new Client(
+      { name: 'kiro-ide-client', version: '1.0.0' },
+      { capabilities: { elicitation: {} } },
+    );
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+
+    client.setRequestHandler(ElicitRequestSchema, async () => ({
+      action: 'accept' as const,
+      content: {
+        reviewerHandle: '@akash',
+        decisionRationale: 'Approved via FLUORODIFF_WAIVER_LOG_PATH env override.',
+        scopeLimit: 'this-pr-only',
+        expiresInHours: 24,
+      },
+    }));
+
+    try {
+      await Promise.all([mcpServer.connect(serverTransport), client.connect(clientTransport)]);
+
+      const elicitRes = await client.callTool({
+        name: 'elicit_scope_waiver',
+        arguments: {
+          repoPath: repo,
+          prRef: 'PR-77',
+          featureSpecId: 'checkout-feature',
+          outOfScopeFiles: ['src/billing/invoice.ts'],
+          agentJustification: 'Shared billing invoice helper needed for checkout.',
+        },
+      });
+      const out = elicitRes.structuredContent as {
+        status: string;
+        waiverLogPath: string;
+      };
+      expect(out.status).toBe('approved');
+      expect(out.waiverLogPath).toBe(customRelPath);
+      expect(fs.existsSync(path.join(repo, customRelPath))).toBe(true);
+      expect(fs.existsSync(path.join(repo, WAIVER_LOG_REL_PATH))).toBe(false);
+
+      const verifyRes = readAndVerifyWaiverLog(repo);
+      expect(verifyRes.valid).toBe(true);
+      expect(verifyRes.entries).toHaveLength(1);
+
+      fs.writeFileSync(
+        path.join(repo, 'src', 'billing', 'invoice.ts'),
+        'export function formatInvoice(id: string): string {\n  return `ENV-WAIVED-${id}`;\n}\n',
+        'utf8',
+      );
+      const scanned = await client.callTool({
+        name: 'scan_pr_fluorescence',
+        arguments: {
+          repoPath: repo,
+          baseRef: 'HEAD',
+          headRef: 'WORKTREE',
+          mode: 'mode-a',
+        },
+      });
+      const report = FluoroReportSchema.parse(scanned.structuredContent);
+      expect(report.summary.totalBlocking).toBe(0);
+      expect(report.summary.totalWaived).toBe(1);
+    } finally {
+      await client.close();
+      await mcpServer.close();
+      if (prevEnv === undefined) {
+        delete process.env['FLUORODIFF_WAIVER_LOG_PATH'];
+      } else {
+        process.env['FLUORODIFF_WAIVER_LOG_PATH'] = prevEnv;
+      }
+    }
+  });
 });

@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import type { SharedAnalysisContext } from '../compiler/program.js';
+import { isDeadlineExceeded, type SharedAnalysisContext } from '../compiler/program.js';
 import { rangeOverlapsDiff } from '../compiler/diff.js';
 import { isTestFile } from '../compiler/path.js';
 import { computeFindingId } from '../hash.js';
@@ -99,6 +99,7 @@ export async function runLayer4Bypass(ctx: SharedAnalysisContext): Promise<Layer
   };
 
   for (const file of ctx.diffIndex.orderedFiles) {
+    if (isDeadlineExceeded(ctx)) break;
     const sf = ctx.sourceFiles.get(file);
     const diffInfo = ctx.diffIndex.files.get(file);
     if (!sf || !diffInfo || diffInfo.addedLines.size === 0) continue;

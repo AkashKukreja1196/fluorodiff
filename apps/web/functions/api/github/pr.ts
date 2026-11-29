@@ -10,10 +10,44 @@ const IP_WINDOW_MS = 10 * 60 * 1000;
 const IP_MAX_REQUESTS = 20;
 
 const TS_JS_EXT_RE = /\.(ts|tsx|js|jsx|mts|cts)$/i;
-const PR_URL_RE =
+export const PR_URL_RE =
   /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)(?:\/.*)?$/;
 
+export interface ParsedPrUrl {
+  owner: string;
+  repo: string;
+  prNumber: number;
+}
+
+export function parsePrUrl(rawUrl: string): ParsedPrUrl | null {
+  const match = rawUrl.trim().match(PR_URL_RE);
+  if (!match) return null;
+  const owner = match[1]!;
+  const repo = match[2]!;
+  const prNumber = Number.parseInt(match[3]!, 10);
+  if (!Number.isFinite(prNumber) || prNumber <= 0) return null;
+  return { owner, repo, prNumber };
+}
+
+export function isLikelyBinaryContent(content: string, contentType?: string | null): boolean {
+  if (contentType && /^application\/octet-stream\b/i.test(contentType.trim())) {
+    return true;
+  }
+  return content.includes('\0');
+}
+
+export type SkippedFileReason =
+  | 'oversized'
+  | 'minified'
+  | 'binary'
+  | 'cap_reached'
+  | 'fetch_failed';
+
 const ipHitLog = new Map<string, number[]>();
+
+export function resetRateLimitState(): void {
+  ipHitLog.clear();
+}
 
 interface GitHubPrMeta {
   title: string;
@@ -83,28 +117,40 @@ function buildGithubHeaders(token?: string): Record<string, string> {
   return headers;
 }
 
+type RawFileFetchResult =
+  | { ok: true; content: string; isBinary: boolean }
+  | { ok: false; status: number };
+
 async function fetchRawFile(
   owner: string,
   repo: string,
   sha: string,
   filePath: string,
   headers: Record<string, string>,
-): Promise<string | null> {
+): Promise<RawFileFetchResult> {
   const encodedPath = filePath
     .split('/')
     .map((segment) => encodeURIComponent(segment))
     .join('/');
-  const res = await fetch(
-    `https://api.github.com/repos/${owner}/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(sha)}`,
-    {
-      headers: {
-        ...headers,
-        Accept: 'application/vnd.github.raw+json',
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${owner}/${repo}/contents/${encodedPath}?ref=${encodeURIComponent(sha)}`,
+      {
+        headers: {
+          ...headers,
+          Accept: 'application/vnd.github.raw+json',
+        },
       },
-    },
-  );
-  if (!res.ok) return null;
-  return res.text();
+    );
+    if (!res.ok) {
+      return { ok: false, status: res.status };
+    }
+    const content = await res.text();
+    const contentType = res.headers?.get?.('content-type') ?? null;
+    return { ok: true, content, isBinary: isLikelyBinaryContent(content, contentType) };
+  } catch {
+    return { ok: false, status: 0 };
+  }
 }
 
 async function probeKiroSpecs(
@@ -135,8 +181,9 @@ async function probeKiroSpecs(
         /\.(md|yaml|yml|json)$/i.test(item.path) &&
         (item.size ?? 0) <= MAX_KIRO_SPEC_TOTAL_BYTES
       ) {
-        const content = await fetchRawFile(owner, repo, headSha, item.path, headers);
-        if (content !== null) {
+        const fetched = await fetchRawFile(owner, repo, headSha, item.path, headers);
+        if (fetched.ok && !fetched.isBinary) {
+          const content = fetched.content;
           const bytes = new TextEncoder().encode(content).byteLength;
           if (totalBytes + bytes <= MAX_KIRO_SPEC_TOTAL_BYTES) {
             totalBytes += bytes;
@@ -158,9 +205,9 @@ async function probeKiroSpecs(
 export async function onRequestGet(context: CfContext): Promise<Response> {
   const urlObj = new URL(context.request.url);
   const rawPrUrl = urlObj.searchParams.get('url')?.trim() ?? '';
-  const match = rawPrUrl.match(PR_URL_RE);
+  const parsed = parsePrUrl(rawPrUrl);
 
-  if (!match) {
+  if (!parsed) {
     return jsonResponse(
       {
         error: 'INVALID_PR_URL',
@@ -188,27 +235,8 @@ export async function onRequestGet(context: CfContext): Promise<Response> {
     );
   }
 
-  const owner = match[1]!;
-  const repo = match[2]!;
-  const prNumber = Number.parseInt(match[3]!, 10);
+  const { owner, repo, prNumber } = parsed;
   const ghHeaders = buildGithubHeaders(context.env?.GITHUB_READONLY_TOKEN);
-
-  // Check Cloudflare Edge Cache if available
-  const cacheStorage = typeof caches !== 'undefined' ? (caches as unknown as { default?: Cache }).default : undefined;
-  const cacheKey = new Request(`https://fluorodiff-edge-cache.local/pr/${owner}/${repo}/${prNumber}`);
-  if (cacheStorage) {
-    const cached = await cacheStorage.match(cacheKey);
-    if (cached) {
-      const cloned = await cached.json();
-      if (cloned && typeof cloned === 'object' && 'cache' in cloned) {
-        (cloned as { cache: { hit: boolean } }).cache.hit = true;
-      }
-      return jsonResponse(cloned, 200, {
-        'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=3600',
-        'X-FluoroDiff-Cache': 'HIT',
-      });
-    }
-  }
 
   const prRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}`, {
     headers: ghHeaders,
@@ -242,6 +270,30 @@ export async function onRequestGet(context: CfContext): Promise<Response> {
   const prMeta = (await prRes.json()) as GitHubPrMeta;
   const headSha = prMeta.head?.sha ?? '';
   const baseSha = prMeta.base?.sha ?? '';
+
+  // Check Cloudflare Edge Cache if available, keyed and validated by headSha so updated PR heads are never served stale
+  const cacheStorage = typeof caches !== 'undefined' ? (caches as unknown as { default?: Cache }).default : undefined;
+  const cacheKey = new Request(
+    `https://fluorodiff-edge-cache.local/pr/${owner}/${repo}/${prNumber}/${encodeURIComponent(headSha || 'unknown')}`,
+  );
+  if (cacheStorage && headSha) {
+    const cached = await cacheStorage.match(cacheKey);
+    if (cached) {
+      const cloned = (await cached.json()) as {
+        pr?: { headSha?: string };
+        cache?: { hit: boolean };
+      };
+      if (cloned && typeof cloned === 'object' && cloned.pr?.headSha === headSha) {
+        if ('cache' in cloned && cloned.cache) {
+          cloned.cache.hit = true;
+        }
+        return jsonResponse(cloned, 200, {
+          'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=3600',
+          'X-FluoroDiff-Cache': 'HIT',
+        });
+      }
+    }
+  }
 
   const filesRes = await fetch(
     `https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}/files?per_page=100`,
@@ -281,7 +333,7 @@ export async function onRequestGet(context: CfContext): Promise<Response> {
 
   const skippedFiles: Array<{
     path: string;
-    reason: 'oversized' | 'minified' | 'binary' | 'cap_reached';
+    reason: SkippedFileReason;
   }> = [];
 
   if (truncated) {
@@ -301,11 +353,18 @@ export async function onRequestGet(context: CfContext): Promise<Response> {
   }> = [];
 
   for (const file of selectedFiles) {
-    const content = await fetchRawFile(owner, repo, headSha, file.filename, ghHeaders);
-    if (content === null) {
+    const fetched = await fetchRawFile(owner, repo, headSha, file.filename, ghHeaders);
+    if (!fetched.ok) {
+      skippedFiles.push({ path: file.filename, reason: 'fetch_failed' });
+      continue;
+    }
+
+    if (fetched.isBinary) {
       skippedFiles.push({ path: file.filename, reason: 'binary' });
       continue;
     }
+
+    const content = fetched.content;
 
     const byteLength = encoder.encode(content).byteLength;
     if (byteLength > MAX_SINGLE_FILE_BYTES) {
@@ -367,7 +426,7 @@ export async function onRequestGet(context: CfContext): Promise<Response> {
     'X-FluoroDiff-Cache': 'MISS',
   });
 
-  if (cacheStorage) {
+  if (cacheStorage && headSha) {
     const putPromise = cacheStorage.put(cacheKey, response.clone());
     if (context.waitUntil) {
       context.waitUntil(putPromise);

@@ -8,7 +8,11 @@ import {
   normalizeRepoPath,
   parseUnifiedDiff,
 } from '@fluorodiff/core';
-import { loadAndVerifyWaiverLog, waiverLogEntriesToCoreWaivers } from './waivers.js';
+import {
+  loadAndVerifyWaiverLog,
+  resolveWaiverLogPath,
+  waiverLogEntriesToCoreWaivers,
+} from './waivers.js';
 
 export interface CollectDiffOptions {
   repoRoot: string;
@@ -213,11 +217,7 @@ export async function loadRepoScanInput(
   }
 
   const specsDirFiles = walkSpecsDir(repoRoot, options.contractPath);
-  const waiversPath = options.waiversPath
-    ? path.isAbsolute(options.waiversPath)
-      ? options.waiversPath
-      : path.resolve(repoRoot, options.waiversPath)
-    : path.join(repoRoot, '.kiro', 'specs', 'waivers.jsonl');
+  const waiversPath = resolveWaiverLogPath(repoRoot, options.waiversPath);
 
   const waiverVerification = loadAndVerifyWaiverLog(waiversPath);
   const diffSha256 = await computeDiffSha256(diffText);

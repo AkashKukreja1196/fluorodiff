@@ -1,10 +1,72 @@
 import yaml from 'js-yaml';
 import picomatch from 'picomatch';
-import type { SharedAnalysisContext } from '../compiler/program.js';
+import { z } from 'zod';
+import { isDeadlineExceeded, type SharedAnalysisContext } from '../compiler/program.js';
 import { normalizeRepoPath } from '../compiler/path.js';
 import { computeFindingId, verifyWaiverChain } from '../hash.js';
 import type { Finding, LayerAvailability, WaivedAuditEntry } from '../schema/report.js';
 import { LAYER_META } from '../schema/tokens.js';
+
+const NonEmptyString = z.string().trim().min(1);
+
+const ScopeFeatureSchema = z.object({
+  id: NonEmptyString.optional(),
+  specPath: NonEmptyString.optional(),
+  allowedGlobs: z.array(NonEmptyString).optional(),
+  include: z.array(NonEmptyString).optional(),
+  exclude: z.array(NonEmptyString).optional(),
+});
+
+const ScopeRulesSchema = z.object({
+  maxImportHops: z.number().int().min(0).max(3).optional(),
+  allowOneHopImports: z.boolean().optional(),
+  protectedGlobs: z.array(NonEmptyString).optional(),
+  excludeGlobs: z.array(NonEmptyString).optional(),
+  allowedGlobs: z.array(NonEmptyString).optional(),
+  features: z.array(ScopeFeatureSchema).optional(),
+});
+
+const ScopeBlockSchema = z.object({
+  include: z.array(NonEmptyString).optional(),
+  exclude: z.array(NonEmptyString).optional(),
+  allowOneHopImports: z.boolean().optional(),
+});
+
+const TaintSourceEntrySchema = z.union([
+  NonEmptyString,
+  z.object({
+    id: NonEmptyString.optional(),
+    pattern: NonEmptyString,
+    label: z.string().optional(),
+  }),
+]);
+
+const TaintSinkEntrySchema = z.object({
+  id: NonEmptyString.optional(),
+  ruleId: NonEmptyString,
+  pattern: NonEmptyString,
+  severity: z.enum(['critical', 'high', 'medium', 'low']).default('critical'),
+});
+
+const TaintContractBlockSchema = z.object({
+  maxCallDepth: z.number().int().min(1).max(3).optional(),
+  sources: z.array(TaintSourceEntrySchema).optional(),
+  sanitizers: z.array(NonEmptyString).optional(),
+  sinks: z.array(TaintSinkEntrySchema).optional(),
+});
+
+export const FluoroContractJsonSchema = z.object({
+  $schema: z.string().optional(),
+  version: z.string().optional(),
+  project: z.string().optional(),
+  scopeRules: ScopeRulesSchema.optional(),
+  scope: ScopeBlockSchema.optional(),
+  taintContract: TaintContractBlockSchema.optional(),
+  taint: TaintContractBlockSchema.optional(),
+  waiverLogPath: z.string().optional(),
+});
+
+export type FluoroContractJson = z.infer<typeof FluoroContractJsonSchema>;
 
 export interface ParsedKiroContract {
   hasSpecs: boolean;
@@ -15,6 +77,7 @@ export interface ParsedKiroContract {
   customSources: string[];
   customSanitizers: string[];
   customSinks: Array<{ ruleId: string; pattern: string; severity: 'critical' | 'high' | 'medium' | 'low' }>;
+  contractErrors: string[];
 }
 
 const FILE_SPAN_RE = /`([\w./*-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|yaml|yml))`/g;
@@ -80,6 +143,7 @@ export function parseKiroSpecs(specsDirFiles: ReadonlyMap<string, string>): Pars
   const customSources = new Set<string>();
   const customSanitizers = new Set<string>();
   const customSinks: ParsedKiroContract['customSinks'] = [];
+  const contractErrors: string[] = [];
   let allowOneHopImports = true;
 
   if (specsDirFiles.size === 0) {
@@ -92,79 +156,73 @@ export function parseKiroSpecs(specsDirFiles: ReadonlyMap<string, string>): Pars
       customSources: [],
       customSanitizers: [],
       customSinks: [],
+      contractErrors: [],
     };
   }
 
-  // 1. Primary contract: .kiro/specs/fluorodiff-contract.json
+  // 1. Primary contract: .kiro/specs/fluorodiff-contract.json (Zod-validated)
   for (const [rawPath, content] of specsDirFiles.entries()) {
     const norm = normalizeRepoPath(rawPath);
     if (!norm.endsWith('fluorodiff-contract.json')) continue;
+
+    let rawJson: unknown;
     try {
-      const json = JSON.parse(content) as Record<string, unknown>;
+      rawJson = JSON.parse(content);
+    } catch (err) {
+      contractErrors.push(
+        `Invalid JSON in ${norm}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      continue;
+    }
 
-      // Shape A: { scopeRules: { allowOneHopImports, protectedGlobs, features: [{ allowedGlobs }] } }
-      const scopeRules = json.scopeRules as Record<string, unknown> | undefined;
-      if (scopeRules && typeof scopeRules === 'object') {
-        if (typeof scopeRules.allowOneHopImports === 'boolean') {
-          allowOneHopImports = scopeRules.allowOneHopImports;
-        }
-        for (const g of asStringArray(scopeRules.protectedGlobs)) protectedSet.add(g);
-        for (const g of asStringArray(scopeRules.excludeGlobs)) excludeSet.add(g);
-        for (const g of asStringArray(scopeRules.allowedGlobs)) includeSet.add(g);
-        if (Array.isArray(scopeRules.features)) {
-          for (const feat of scopeRules.features) {
-            if (feat && typeof feat === 'object') {
-              const f = feat as Record<string, unknown>;
-              for (const g of asStringArray(f.allowedGlobs)) includeSet.add(g);
-              for (const g of asStringArray(f.include)) includeSet.add(g);
-              for (const g of asStringArray(f.exclude)) excludeSet.add(g);
-            }
-          }
-        }
-      }
+    const parsed = FluoroContractJsonSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      const issues = parsed.error.issues
+        .slice(0, 5)
+        .map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
+        .join('; ');
+      contractErrors.push(`Invalid contract schema in ${norm}: ${issues}`);
+      continue;
+    }
 
-      // Shape B: { scope: { include, exclude, allowOneHopImports } }
-      const scope = json.scope as Record<string, unknown> | undefined;
-      if (scope && typeof scope === 'object') {
-        if (typeof scope.allowOneHopImports === 'boolean') {
-          allowOneHopImports = scope.allowOneHopImports;
-        }
-        for (const g of asStringArray(scope.include)) includeSet.add(g);
-        for (const g of asStringArray(scope.exclude)) excludeSet.add(g);
-      }
+    const data = parsed.data;
 
-      // Taint contracts (taintContract or taint)
-      const taintObj = (json.taintContract ?? json.taint) as Record<string, unknown> | undefined;
-      if (taintObj && typeof taintObj === 'object') {
-        if (Array.isArray(taintObj.sources)) {
-          for (const s of taintObj.sources) {
-            if (typeof s === 'string') customSources.add(s);
-            else if (s && typeof s === 'object' && typeof (s as Record<string, unknown>).pattern === 'string') {
-              customSources.add((s as Record<string, unknown>).pattern as string);
-            }
-          }
-        }
-        for (const san of asStringArray(taintObj.sanitizers)) customSanitizers.add(san);
-        if (Array.isArray(taintObj.sinks)) {
-          for (const sk of taintObj.sinks) {
-            if (sk && typeof sk === 'object') {
-              const rec = sk as Record<string, unknown>;
-              if (typeof rec.ruleId === 'string' && typeof rec.pattern === 'string') {
-                const sev =
-                  rec.severity === 'critical' ||
-                  rec.severity === 'high' ||
-                  rec.severity === 'medium' ||
-                  rec.severity === 'low'
-                    ? rec.severity
-                    : 'critical';
-                customSinks.push({ ruleId: rec.ruleId, pattern: rec.pattern, severity: sev });
-              }
-            }
-          }
-        }
+    // Shape A: { scopeRules: { allowOneHopImports, protectedGlobs, features: [{ allowedGlobs }] } }
+    if (data.scopeRules) {
+      const scopeRules = data.scopeRules;
+      if (scopeRules.allowOneHopImports !== undefined) {
+        allowOneHopImports = scopeRules.allowOneHopImports;
       }
-    } catch {
-      // Ignore malformed JSON gracefully; markdown specs may still be present
+      for (const g of scopeRules.protectedGlobs ?? []) protectedSet.add(g);
+      for (const g of scopeRules.excludeGlobs ?? []) excludeSet.add(g);
+      for (const g of scopeRules.allowedGlobs ?? []) includeSet.add(g);
+      for (const feat of scopeRules.features ?? []) {
+        for (const g of feat.allowedGlobs ?? []) includeSet.add(g);
+        for (const g of feat.include ?? []) includeSet.add(g);
+        for (const g of feat.exclude ?? []) excludeSet.add(g);
+      }
+    }
+
+    // Shape B: { scope: { include, exclude, allowOneHopImports } }
+    if (data.scope) {
+      if (data.scope.allowOneHopImports !== undefined) {
+        allowOneHopImports = data.scope.allowOneHopImports;
+      }
+      for (const g of data.scope.include ?? []) includeSet.add(g);
+      for (const g of data.scope.exclude ?? []) excludeSet.add(g);
+    }
+
+    // Taint contracts (taintContract or taint)
+    const taintObj = data.taintContract ?? data.taint;
+    if (taintObj) {
+      for (const s of taintObj.sources ?? []) {
+        if (typeof s === 'string') customSources.add(s);
+        else customSources.add(s.pattern);
+      }
+      for (const san of taintObj.sanitizers ?? []) customSanitizers.add(san);
+      for (const sk of taintObj.sinks ?? []) {
+        customSinks.push({ ruleId: sk.ruleId, pattern: sk.pattern, severity: sk.severity });
+      }
     }
   }
 
@@ -204,6 +262,7 @@ export function parseKiroSpecs(specsDirFiles: ReadonlyMap<string, string>): Pars
     customSources: Array.from(customSources).sort(),
     customSanitizers: Array.from(customSanitizers).sort(),
     customSinks,
+    contractErrors,
   };
 }
 
@@ -240,6 +299,7 @@ export async function runLayer1Scope(ctx: SharedAnalysisContext): Promise<Layer1
   const oneHopAllowed = new Set<string>();
   if (contract.allowOneHopImports) {
     for (const file of ctx.files.keys()) {
+      if (isDeadlineExceeded(ctx)) break;
       if (matchesInclude(file) && !matchesExclude(file)) {
         const directImports = ctx.importGraph.outgoing.get(file);
         if (directImports) {
@@ -262,6 +322,7 @@ export async function runLayer1Scope(ctx: SharedAnalysisContext): Promise<Layer1
   const waivedAuditLog: WaivedAuditEntry[] = [];
 
   for (const file of ctx.diffIndex.orderedFiles) {
+    if (isDeadlineExceeded(ctx)) break;
     const content = ctx.files.get(file);
     if (content === undefined) continue;
 
@@ -385,10 +446,19 @@ export async function runLayer1Scope(ctx: SharedAnalysisContext): Promise<Layer1
   return {
     findings,
     waivedAuditLog,
-    availability: {
-      status: 'active',
-      reason: `Loaded ${ctx.specsDirFiles.size} spec file(s) with ${contract.includeGlobs.length} scope rule(s)`,
-    },
+    availability:
+      contract.contractErrors.length > 0 && contract.includeGlobs.length === 0
+        ? {
+            status: 'degraded',
+            reason: contract.contractErrors[0]!,
+          }
+        : {
+            status: 'active',
+            reason:
+              contract.contractErrors.length > 0
+                ? `Loaded ${ctx.specsDirFiles.size} spec file(s) with ${contract.includeGlobs.length} scope rule(s) (${contract.contractErrors[0]})`
+                : `Loaded ${ctx.specsDirFiles.size} spec file(s) with ${contract.includeGlobs.length} scope rule(s)`,
+          },
     contract,
   };
 }

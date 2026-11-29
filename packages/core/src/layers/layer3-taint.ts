@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import type { SharedAnalysisContext } from '../compiler/program.js';
+import { isDeadlineExceeded, type SharedAnalysisContext } from '../compiler/program.js';
 import { rangeOverlapsDiff } from '../compiler/diff.js';
 import { computeFindingId } from '../hash.js';
 import type { ParsedKiroContract } from './layer1-scope.js';
@@ -13,12 +13,39 @@ type TaintState =
 
 const CLEAN: TaintState = { status: 'clean' };
 
+/**
+ * `process.env.*` taint is restricted to shell (FD-L3-01), eval (FD-L3-02), and SQL (FD-L3-03) sinks.
+ * It does not flag XSS (FD-L3-04), path traversal (FD-L3-05), or SSRF (FD-L3-06).
+ */
+const ENV_ALLOWED_SINK_RULES = new Set(['FD-L3-01', 'FD-L3-02', 'FD-L3-03']);
+
+function isEnvSource(state: TaintState): boolean {
+  return state.status === 'untrusted' && state.sourceKind.includes('process.env');
+}
+
 function joinTaint(a: TaintState, b: TaintState): TaintState {
+  if (a.status === 'untrusted' && b.status === 'untrusted') {
+    if (isEnvSource(a) && !isEnvSource(b)) return b;
+    return a;
+  }
   if (a.status === 'untrusted') return a;
   if (b.status === 'untrusted') return b;
   if (a.status === 'sanitized') return a;
   if (b.status === 'sanitized') return b;
   return CLEAN;
+}
+
+function mergeBranchEnv(target: Map<string, TaintState>, branch: ReadonlyMap<string, TaintState>): void {
+  for (const [k, v] of branch.entries()) {
+    const prev = target.get(k);
+    if (!prev) {
+      if (v.status === 'untrusted') {
+        target.set(k, v);
+      }
+    } else {
+      target.set(k, joinTaint(prev, v));
+    }
+  }
 }
 
 function getLineCol(sf: ts.SourceFile, pos: number): { line: number; column: number } {
@@ -160,6 +187,10 @@ function getSanitizerName(expr: ts.Expression, customSanitizers: readonly string
     } else if (ts.isPropertyAccessExpression(callee)) {
       const method = callee.name.text;
       const chain = getPropertyChain(callee).join('.');
+      // JSON.parse(tainted) propagates taint and must NEVER be treated as a sanitizer
+      if (chain === 'JSON.parse' || chain.endsWith('.JSON.parse')) {
+        return null;
+      }
       if (SANITIZER_METHOD_NAMES.has(method)) {
         return chain || method;
       }
@@ -179,12 +210,23 @@ function getSanitizerName(expr: ts.Expression, customSanitizers: readonly string
 }
 
 interface SinkMatch {
-  ruleId: 'FD-L3-01' | 'FD-L3-02' | 'FD-L3-03' | 'FD-L3-04' | 'FD-L3-05' | 'FD-L3-06';
+  ruleId: string;
   title: string;
   remediation: string;
-  severity: 'critical' | 'high';
+  severity: 'critical' | 'high' | 'medium' | 'low';
   taintedArg: ts.Expression;
   sinkSymbol: string;
+}
+
+function matchesCustomSinkPattern(calleeName: string, pattern: string): boolean {
+  if (!calleeName || !pattern) return false;
+  if (calleeName === pattern) return true;
+  try {
+    const re = new RegExp(`^(?:${pattern})$`);
+    return re.test(calleeName);
+  } catch {
+    return false;
+  }
 }
 
 function hasShellTrueOption(node: ts.CallExpression): boolean {
@@ -205,7 +247,10 @@ function hasShellTrueOption(node: ts.CallExpression): boolean {
   return false;
 }
 
-function matchCallSink(node: ts.CallExpression): SinkMatch | null {
+function matchCallSink(
+  node: ts.CallExpression,
+  customSinks: ParsedKiroContract['customSinks'] = [],
+): SinkMatch | null {
   const callee = node.expression;
   const arg0 = node.arguments[0];
   if (!arg0) return null;
@@ -342,6 +387,29 @@ function matchCallSink(node: ts.CallExpression): SinkMatch | null {
         taintedArg: arg0,
         sinkSymbol: joined,
       };
+    }
+  }
+
+  // Check custom sinks wired from .kiro/specs/fluorodiff-contract.json
+  if (customSinks.length > 0) {
+    const calleeName = ts.isIdentifier(callee)
+      ? callee.text
+      : ts.isPropertyAccessExpression(callee)
+        ? getPropertyChain(callee).join('.')
+        : '';
+    if (calleeName) {
+      for (const custom of customSinks) {
+        if (matchesCustomSinkPattern(calleeName, custom.pattern)) {
+          return {
+            ruleId: custom.ruleId,
+            title: `Custom Taint Sink (${custom.ruleId})`,
+            remediation: `Validate or sanitize untrusted input before passing it to ${calleeName}.`,
+            severity: custom.severity,
+            taintedArg: arg0,
+            sinkSymbol: calleeName,
+          };
+        }
+      }
     }
   }
 
@@ -509,7 +577,7 @@ export async function runLayer3Taint(
   const emittedKeys = new Set<string>();
   const pendingFindings: Array<{
     ruleId: SinkMatch['ruleId'];
-    severity: 'critical' | 'high';
+    severity: SinkMatch['severity'];
     file: string;
     line: number;
     column: number;
@@ -528,6 +596,11 @@ export async function runLayer3Taint(
     taint: Extract<TaintState, { status: 'untrusted' }>,
     depth: number,
   ): void => {
+    // Restrict process.env.* taint to shell (FD-L3-01), eval (FD-L3-02), and SQL (FD-L3-03) sinks
+    if (taint.sourceKind.includes('process.env') && !ENV_ALLOWED_SINK_RULES.has(sink.ruleId)) {
+      return;
+    }
+
     const sinkHop = makeHop('sink', file, sf, sinkNode, sink.sinkSymbol, depth);
     const trace = normalizeHopChain(taint.hops, sinkHop);
     if (trace.length < 2) return;
@@ -608,17 +681,19 @@ export async function runLayer3Taint(
 
     // 6. Template expression (`SELECT * FROM users WHERE id = ${x}`)
     if (ts.isTemplateExpression(expr)) {
+      let acc: TaintState = CLEAN;
       for (const span of expr.templateSpans) {
         const sub = evaluateExpr(file, sf, span.expression, env, depth, callStack);
-        if (sub.status === 'untrusted') {
-          return {
-            status: 'untrusted',
-            sourceKind: sub.sourceKind,
-            hops: [...sub.hops, makeHop('transform', file, sf, expr, 'template-interpolation', depth)],
-          };
-        }
+        acc = joinTaint(acc, sub);
       }
-      return CLEAN;
+      if (acc.status === 'untrusted') {
+        return {
+          status: 'untrusted',
+          sourceKind: acc.sourceKind,
+          hops: [...acc.hops, makeHop('transform', file, sf, expr, 'template-interpolation', depth)],
+        };
+      }
+      return acc;
     }
 
     // 7. Binary expression (+ concatenation, ||, ??, assignment)
@@ -722,8 +797,8 @@ export async function runLayer3Taint(
 
     // 11. Call expression: check sink, JSON.parse, string transforms, and interprocedural calls
     if (ts.isCallExpression(expr)) {
-      // 11a. Check direct sink
-      const sinkMatch = matchCallSink(expr);
+      // 11a. Check direct sink (built-in + contract.customSinks)
+      const sinkMatch = matchCallSink(expr, contract.customSinks);
       if (sinkMatch) {
         const argTaint = evaluateExpr(file, sf, sinkMatch.taintedArg, env, depth, callStack);
         if (argTaint.status === 'untrusted') {
@@ -859,6 +934,7 @@ export async function runLayer3Taint(
     let returnTaint: TaintState = CLEAN;
 
     for (const stmt of statements) {
+      if (isDeadlineExceeded(ctx)) break;
       if (ts.isVariableStatement(stmt)) {
         for (const decl of stmt.declarationList.declarations) {
           const initState = decl.initializer
@@ -933,6 +1009,7 @@ export async function runLayer3Taint(
       } else if (ts.isBlock(stmt)) {
         const blockEnv = new Map(env);
         const r = analyzeStatements(file, sf, stmt.statements, blockEnv, depth, callStack);
+        mergeBranchEnv(env, blockEnv);
         returnTaint = joinTaint(returnTaint, r);
       } else if (ts.isTryStatement(stmt)) {
         const tryEnv = new Map(env);
@@ -940,12 +1017,14 @@ export async function runLayer3Taint(
           returnTaint,
           analyzeStatements(file, sf, stmt.tryBlock.statements, tryEnv, depth, callStack),
         );
+        mergeBranchEnv(env, tryEnv);
         if (stmt.catchClause) {
           const catchEnv = new Map(env);
           returnTaint = joinTaint(
             returnTaint,
             analyzeStatements(file, sf, stmt.catchClause.block.statements, catchEnv, depth, callStack),
           );
+          mergeBranchEnv(env, catchEnv);
         }
         if (stmt.finallyBlock) {
           const finEnv = new Map(env);
@@ -953,11 +1032,42 @@ export async function runLayer3Taint(
             returnTaint,
             analyzeStatements(file, sf, stmt.finallyBlock.statements, finEnv, depth, callStack),
           );
+          for (const [k, v] of finEnv.entries()) {
+            env.set(k, v);
+          }
         }
-      } else if (ts.isForStatement(stmt) || ts.isForOfStatement(stmt) || ts.isForInStatement(stmt) || ts.isWhileStatement(stmt)) {
+      } else if (
+        ts.isForStatement(stmt) ||
+        ts.isForOfStatement(stmt) ||
+        ts.isForInStatement(stmt) ||
+        ts.isWhileStatement(stmt) ||
+        ts.isDoStatement(stmt)
+      ) {
         const loopEnv = new Map(env);
+        if (ts.isForOfStatement(stmt) || ts.isForInStatement(stmt)) {
+          const iterState = evaluateExpr(file, sf, stmt.expression, loopEnv, depth, callStack);
+          if (ts.isVariableDeclarationList(stmt.initializer)) {
+            for (const decl of stmt.initializer.declarations) {
+              bindPattern(decl.name, iterState, loopEnv);
+            }
+          } else if (ts.isIdentifier(stmt.initializer)) {
+            loopEnv.set(stmt.initializer.text, iterState);
+          }
+        } else if (ts.isForStatement(stmt) && stmt.initializer) {
+          if (ts.isVariableDeclarationList(stmt.initializer)) {
+            for (const decl of stmt.initializer.declarations) {
+              const initState = decl.initializer
+                ? evaluateExpr(file, sf, decl.initializer, loopEnv, depth, callStack)
+                : CLEAN;
+              bindPattern(decl.name, initState, loopEnv);
+            }
+          } else {
+            evaluateExpr(file, sf, stmt.initializer, loopEnv, depth, callStack);
+          }
+        }
         const bodyStmts = ts.isBlock(stmt.statement) ? stmt.statement.statements : [stmt.statement];
         returnTaint = joinTaint(returnTaint, analyzeStatements(file, sf, bodyStmts, loopEnv, depth, callStack));
+        mergeBranchEnv(env, loopEnv);
       }
     }
 
@@ -992,6 +1102,7 @@ export async function runLayer3Taint(
 
   const orderedSeeds = Array.from(seedFiles).sort();
   for (const file of orderedSeeds) {
+    if (isDeadlineExceeded(ctx)) break;
     const sf = ctx.sourceFiles.get(file);
     if (!sf) continue;
 
@@ -1004,6 +1115,7 @@ export async function runLayer3Taint(
     if (fileSymbols) {
       const sortedNames = Array.from(fileSymbols.keys()).sort();
       for (const name of sortedNames) {
+        if (isDeadlineExceeded(ctx)) break;
         const entry = fileSymbols.get(name)!;
         const fnEnv = new Map<string, TaintState>(topEnv);
         analyzeFunctionBody(file, sf, entry.node, fnEnv, 0, new Set([`${file}::${name}`]));
