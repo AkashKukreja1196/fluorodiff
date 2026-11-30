@@ -61,6 +61,7 @@ function localApiProxyPlugin(): Plugin {
 }
 
 export default defineConfig({
+  base: process.env.VITE_BASE_PATH ?? '/',
   plugins: [react(), localApiProxyPlugin()],
   define: {
     __APP_VERSION__: JSON.stringify('1.0.0'),

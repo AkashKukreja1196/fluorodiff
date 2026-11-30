@@ -1,7 +1,8 @@
 # FluoroDiff
 
 > **Deterministic 4-layer forensic PR reviewer and ultraviolet darkroom workbench for AI-authored TypeScript/JavaScript pull requests.**  
-> Built for **Kiroween 2026** (*Costume Contest* track).
+> Built for **Kiroween 2026** (*Costume Contest* track).  
+> **Live App (`github.io`):** [https://akashkukreja1196.github.io/fluorodiff/?pr=https://github.com/AkashKukreja1196/fluorodiff-demo-target/pull/1](https://akashkukreja1196.github.io/fluorodiff/?pr=https://github.com/AkashKukreja1196/fluorodiff-demo-target/pull/1)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 

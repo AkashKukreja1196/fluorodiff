@@ -11,6 +11,7 @@ import {
 import { parseDiffByFile } from './state/priorityStacking';
 import { fluoroWorkerClient } from './worker/workerClient';
 import type { GitHubPrProxyResponse } from './worker/protocol';
+import { fetchPublicPrDirectlyFromGitHub } from './api/githubDirectClient';
 import { TopForensicBar } from './components/TopForensicBar';
 import { LayerCapabilityStrip } from './components/LayerCapabilityStrip';
 import { FileTreeRail } from './components/FileTreeRail';
@@ -285,20 +286,30 @@ export const App: React.FC = () => {
     dispatch({ type: 'LIVE_PR_SET_URL', url: prUrl });
     dispatch({ type: 'LIVE_PR_SCAN_START' });
     try {
-      const res = await fetch(`/api/github/pr?url=${encodeURIComponent(prUrl)}`);
-      const data = (await res.json()) as GitHubPrProxyResponse & {
-        error?: string;
-        message?: string;
-        fallbackRecommended?: boolean;
-      };
+      let data: GitHubPrProxyResponse;
+      const proxyRes = await fetch(`/api/github/pr?url=${encodeURIComponent(prUrl)}`).catch(
+        () => null,
+      );
+      const contentType = proxyRes?.headers.get('content-type') ?? '';
 
-      if (!res.ok) {
-        dispatch({
-          type: 'LIVE_PR_SCAN_ERROR',
-          error: data.message ?? `GitHub proxy returned HTTP ${res.status}`,
-          rateLimitedFallback: res.status === 503 || Boolean(data.fallbackRecommended),
-        });
-        return;
+      if (proxyRes && contentType.includes('application/json')) {
+        const json = (await proxyRes.json()) as GitHubPrProxyResponse & {
+          error?: string;
+          message?: string;
+          fallbackRecommended?: boolean;
+        };
+        if (!proxyRes.ok) {
+          dispatch({
+            type: 'LIVE_PR_SCAN_ERROR',
+            error: json.message ?? `GitHub proxy returned HTTP ${proxyRes.status}`,
+            rateLimitedFallback: proxyRes.status === 503 || Boolean(json.fallbackRecommended),
+          });
+          return;
+        }
+        data = json;
+      } else {
+        // Static host fallback (e.g., GitHub Pages): fetch public PR directly from api.github.com + raw.githubusercontent.com
+        data = await fetchPublicPrDirectlyFromGitHub(prUrl);
       }
 
       const prIdentifier = `${data.pr.owner}/${data.pr.repo}#${data.pr.number}`;
