@@ -192,12 +192,20 @@ export const AutopsyDrawer: React.FC<AutopsyDrawerProps> = ({
         ) : (
           <div className="drawer-card">
             <h3 className="drawer-card-title">
-              <span className="fg-clean">✓</span> Zero Blocking Findings Selected
+              {!report ? (
+                <span>No PR Loaded Yet</span>
+              ) : findings.length === 0 ? (
+                <>
+                  <span className="fg-clean">✓</span> Zero Blocking Findings
+                </>
+              ) : (
+                <span>Select a Finding to Inspect</span>
+              )}
             </h3>
             <p style={{ margin: 0, fontSize: 12, color: 'var(--text-muted)' }}>
               {report
                 ? 'Click any fluorescent gutter glyph in the diff or select a finding below.'
-                : 'Scan a public GitHub PR or import a local FluoroReport JSON to begin forensic autopsy.'}
+                : 'Load a PR, paste a public GitHub PR URL, or click Scan Real Green-CI PR #1 to inspect findings.'}
             </p>
           </div>
         )}

@@ -1,8 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { Finding, LayerId } from '@fluorodiff/core/schema';
 import {
   createInitialWorkbenchState,
+  DEMO_PR_URL,
+  extractInitialPrUrl,
   reconstructBeforeContent,
+  shouldOverlayImportedOnLiveDiff,
   workbenchReducer,
 } from './state/workbenchStore';
 import { parseDiffByFile } from './state/priorityStacking';
@@ -14,6 +17,7 @@ import { FileTreeRail } from './components/FileTreeRail';
 import { UnifiedDiffViewport } from './components/UnifiedDiffViewport';
 import { AutopsyDrawer } from './components/AutopsyDrawer';
 import { ImportReportModal, validateFluoroReportText } from './components/ImportReportModal';
+import { ImportedFindingsInspector } from './components/ImportedFindingsInspector';
 
 const DEFAULT_LIVE_PR_AVAILABILITY = {
   L1: { status: 'unavailable' as const, reason: 'No .kiro/specs/ loaded yet.' },
@@ -52,12 +56,14 @@ export const App: React.FC = () => {
   }, [state.mode, state.liveRepair, activeReport]);
 
   const activeDiffText = useMemo(() => {
-    if (state.mode === 'imported-report') return '';
+    if (state.mode === 'imported-report') {
+      return shouldOverlayImportedOnLiveDiff(state) ? state.livePr.diffText : '';
+    }
     if (state.liveRepair.active) {
       return state.liveRepair.updatedDiffText;
     }
     return state.livePr.diffText;
-  }, [state.mode, state.liveRepair, state.livePr.diffText]);
+  }, [state]);
 
   const parsedDiffFiles = useMemo(() => parseDiffByFile(activeDiffText), [activeDiffText]);
 
@@ -272,77 +278,92 @@ export const App: React.FC = () => {
   );
 
   // Live Public GitHub PR URL -> Edge Proxy -> Isolated Web Worker
+  const runLivePrScan = useCallback(async (rawUrl: string) => {
+    const prUrl = rawUrl.trim();
+    if (!prUrl) return;
+
+    dispatch({ type: 'LIVE_PR_SET_URL', url: prUrl });
+    dispatch({ type: 'LIVE_PR_SCAN_START' });
+    try {
+      const res = await fetch(`/api/github/pr?url=${encodeURIComponent(prUrl)}`);
+      const data = (await res.json()) as GitHubPrProxyResponse & {
+        error?: string;
+        message?: string;
+        fallbackRecommended?: boolean;
+      };
+
+      if (!res.ok) {
+        dispatch({
+          type: 'LIVE_PR_SCAN_ERROR',
+          error: data.message ?? `GitHub proxy returned HTTP ${res.status}`,
+          rateLimitedFallback: res.status === 503 || Boolean(data.fallbackRecommended),
+        });
+        return;
+      }
+
+      const prIdentifier = `${data.pr.owner}/${data.pr.repo}#${data.pr.number}`;
+      const scanResult = await fluoroWorkerClient.scanModeB(
+        prIdentifier,
+        data.files,
+        data.kiroSpecs,
+      );
+
+      const filesMap: Record<string, string> = {};
+      const beforeFilesMap: Record<string, string> = {};
+      for (const f of data.files) {
+        filesMap[f.path] = f.headContent;
+        beforeFilesMap[f.path] =
+          typeof f.baseContent === 'string'
+            ? f.baseContent
+            : reconstructBeforeContent(f.headContent, f.patch, f.status);
+      }
+
+      const specsDirFiles: Record<string, string> = {};
+      for (const s of data.kiroSpecs) {
+        specsDirFiles[s.path] = s.content;
+      }
+
+      dispatch({
+        type: 'LIVE_PR_SCAN_SUCCESS',
+        prMeta: data.pr,
+        limits: data.limits,
+        cache: data.cache,
+        files: filesMap,
+        beforeFiles: beforeFilesMap,
+        specsDirFiles,
+        diffText: scanResult.diffText,
+        report: scanResult.report,
+        elapsedMs: scanResult.elapsedMs,
+      });
+    } catch (err) {
+      dispatch({
+        type: 'LIVE_PR_SCAN_ERROR',
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Network error contacting /api/github/pr edge proxy.',
+        rateLimitedFallback: true,
+      });
+    }
+  }, []);
+
   const handleSubmitPrScan = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
-      const prUrl = state.livePr.prUrl.trim();
-      if (!prUrl) return;
-
-      dispatch({ type: 'LIVE_PR_SCAN_START' });
-      try {
-        const res = await fetch(`/api/github/pr?url=${encodeURIComponent(prUrl)}`);
-        const data = (await res.json()) as GitHubPrProxyResponse & {
-          error?: string;
-          message?: string;
-          fallbackRecommended?: boolean;
-        };
-
-        if (!res.ok) {
-          dispatch({
-            type: 'LIVE_PR_SCAN_ERROR',
-            error: data.message ?? `GitHub proxy returned HTTP ${res.status}`,
-            rateLimitedFallback: res.status === 503 || Boolean(data.fallbackRecommended),
-          });
-          return;
-        }
-
-        const prIdentifier = `${data.pr.owner}/${data.pr.repo}#${data.pr.number}`;
-        const scanResult = await fluoroWorkerClient.scanModeB(
-          prIdentifier,
-          data.files,
-          data.kiroSpecs,
-        );
-
-        const filesMap: Record<string, string> = {};
-        const beforeFilesMap: Record<string, string> = {};
-        for (const f of data.files) {
-          filesMap[f.path] = f.headContent;
-          beforeFilesMap[f.path] =
-            typeof f.baseContent === 'string'
-              ? f.baseContent
-              : reconstructBeforeContent(f.headContent, f.patch, f.status);
-        }
-
-        const specsDirFiles: Record<string, string> = {};
-        for (const s of data.kiroSpecs) {
-          specsDirFiles[s.path] = s.content;
-        }
-
-        dispatch({
-          type: 'LIVE_PR_SCAN_SUCCESS',
-          prMeta: data.pr,
-          limits: data.limits,
-          cache: data.cache,
-          files: filesMap,
-          beforeFiles: beforeFilesMap,
-          specsDirFiles,
-          diffText: scanResult.diffText,
-          report: scanResult.report,
-          elapsedMs: scanResult.elapsedMs,
-        });
-      } catch (err) {
-        dispatch({
-          type: 'LIVE_PR_SCAN_ERROR',
-          error:
-            err instanceof Error
-              ? err.message
-              : 'Network error contacting /api/github/pr edge proxy.',
-          rateLimitedFallback: true,
-        });
-      }
+      await runLivePrScan(state.livePr.prUrl);
     },
-    [state.livePr.prUrl],
+    [runLivePrScan, state.livePr.prUrl],
   );
+
+  // Auto-load ?pr=<url> on initial mount (100% live GitHub API call, zero mock data)
+  const initialPrTriggeredRef = useRef(false);
+  useEffect(() => {
+    if (initialPrTriggeredRef.current) return;
+    const initialPrUrl = extractInitialPrUrl(window.location.search);
+    if (!initialPrUrl) return;
+    initialPrTriggeredRef.current = true;
+    void runLivePrScan(initialPrUrl);
+  }, [runLivePrScan]);
 
   const handleJumpToLocation = useCallback((file: string, line: number) => {
     dispatch({ type: 'SELECT_FILE', file });
@@ -350,49 +371,47 @@ export const App: React.FC = () => {
   }, []);
 
   const emptyViewportContent = (
-    <div style={{ maxWidth: 640, margin: '48px auto', padding: '0 24px' }}>
+    <div style={{ maxWidth: 680, margin: '48px auto', padding: '0 24px' }}>
       <div className="drawer-card" style={{ gap: 14, padding: 20 }}>
         <h2 style={{ margin: 0, fontSize: 16 }}>
-          {state.mode === 'imported-report' && state.importedReport
-            ? `Imported Local Report: ${state.importedReport.prIdentifier}`
-            : 'FluoroDiff Forensic Workbench — Real PR & CLI Scanner'}
+          FluoroDiff Forensic Workbench — Real PR &amp; CLI Scanner
         </h2>
-        {state.mode === 'imported-report' && state.importedReport ? (
-          <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)' }}>
-            This local <code>FluoroReport.json</code> contains{' '}
-            <strong>{state.importedReport.summary.totalBlocking}</strong> blocking finding(s) across
-            all 4 layers without an embedded unified diff. Inspect every finding, taint trace, and
-            coverage autopsy in the drawer on the right.
-          </p>
-        ) : (
-          <>
-            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)' }}>
-              Zero mock or seed data. Paste any public GitHub PR URL above to run live static L3
-              taint, L4 AST bypass detection, optional L1 <code>.kiro/specs/</code> checks, and
-              in-browser TS AST repair in an isolated Web Worker.
-            </p>
-            <div className="code-block-mini">
-              # Or generate a full 4-layer report locally (including Layer 2 Vitest LCOV):
-              {'\n'}npx fluorodiff scan --json &gt; fluororeport.json
-            </div>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => document.getElementById('pr-url-input')?.focus()}
-              >
-                Paste Public GitHub PR URL
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => dispatch({ type: 'SET_IMPORT_MODAL', open: true })}
-              >
-                Import Local FluoroReport.json
-              </button>
-            </div>
-          </>
-        )}
+        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)' }}>
+          Zero mock or seed data. Paste any public GitHub PR URL above—or launch a live scan against
+          our real public green-CI TypeScript PR—to run static L3 taint, L4 AST bypass detection,
+          live <code>.kiro/specs/</code> L1 scope checks, and in-browser TS AST repair in an
+          isolated Web Worker.
+        </p>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-primary-demo"
+            disabled={state.livePr.loading}
+            onClick={() => void runLivePrScan(DEMO_PR_URL)}
+          >
+            {state.livePr.loading
+              ? 'Scanning Real Green-CI PR #1…'
+              : '⚡ Scan Real Green-CI PR #1 (fluorodiff-demo-target)'}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => document.getElementById('pr-url-input')?.focus()}
+          >
+            Paste Public GitHub PR URL
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => dispatch({ type: 'SET_IMPORT_MODAL', open: true })}
+          >
+            Import Local FluoroReport.json
+          </button>
+        </div>
+        <div className="code-block-mini">
+          # Or generate a full 4-layer report locally (including Layer 2 Vitest LCOV):
+          {'\n'}node packages/cli/dist/index.js scan --json &gt; fluororeport.json
+        </div>
       </div>
     </div>
   );
@@ -487,6 +506,45 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {state.mode === 'live-pr' && state.livePr.prMeta && (
+        <div
+          className={`status-banner ${
+            state.theme === 'sunlit' && blockingCount > 0 ? 'sunlit-reveal-banner' : ''
+          }`}
+        >
+          <span className="pr-provenance-meta">
+            <strong>
+              {state.livePr.prMeta.owner}/{state.livePr.prMeta.repo}#{state.livePr.prMeta.number}
+            </strong>{' '}
+            · {state.livePr.prMeta.title}
+            {state.livePr.elapsedMs !== null && ` · ${state.livePr.elapsedMs}ms`}
+            {' · '}
+            <a
+              href={state.livePr.prMeta.url}
+              target="_blank"
+              rel="noreferrer"
+              className="pr-external-link"
+            >
+              GitHub ↗
+            </a>
+          </span>
+          {state.theme === 'sunlit' && blockingCount > 0 && (
+            <div className="bar-group">
+              <span>
+                Sunlit view — <strong>{blockingCount}</strong> hidden defect
+                {blockingCount === 1 ? '' : 's'} detected.
+              </span>
+              <button type="button" className="btn btn-uv-prompt" onClick={handleToggleTheme}>
+                <span className="kbd-badge" aria-hidden="true">
+                  B
+                </span>
+                <span>Turn Off Lights</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {state.mode === 'live-pr' && state.livePr.limits?.truncated && (
         <div className="status-banner banner-warn">
           <span>
@@ -508,25 +566,38 @@ export const App: React.FC = () => {
           onToggleCollapse={() => dispatch({ type: 'TOGGLE_FILE_RAIL' })}
         />
 
-        <UnifiedDiffViewport
-          theme={state.theme}
-          file={selectedDiffFile}
-          findings={activeFindings}
-          activeLayers={activeLayersSet}
-          selectedFindingId={state.selectedFindingId}
-          clearedLines={
-            selectedDiffFile
-              ? state.liveRepair.clearedLinesByFile[selectedDiffFile.path] ?? []
-              : []
-          }
-          analysisMode={state.mode === 'live-pr' ? 'syntactic_intra_pr' : 'full_typecheck'}
-          jumpTarget={jumpTarget}
-          emptyState={emptyViewportContent}
-          onSelectFinding={(findingId, file) =>
-            dispatch({ type: 'SELECT_FINDING', findingId, file })
-          }
-          onJumpToLocation={handleJumpToLocation}
-        />
+        {state.mode === 'imported-report' && state.importedReport && !selectedDiffFile ? (
+          <ImportedFindingsInspector
+            report={state.importedReport}
+            fileName={state.importedFileName}
+            activeLayers={activeLayersSet}
+            selectedFile={state.selectedFile}
+            selectedFindingId={state.selectedFindingId}
+            onSelectFinding={(findingId, file) =>
+              dispatch({ type: 'SELECT_FINDING', findingId, file })
+            }
+          />
+        ) : (
+          <UnifiedDiffViewport
+            theme={state.theme}
+            file={selectedDiffFile}
+            findings={activeFindings}
+            activeLayers={activeLayersSet}
+            selectedFindingId={state.selectedFindingId}
+            clearedLines={
+              selectedDiffFile
+                ? state.liveRepair.clearedLinesByFile[selectedDiffFile.path] ?? []
+                : []
+            }
+            analysisMode={state.mode === 'live-pr' ? 'syntactic_intra_pr' : 'full_typecheck'}
+            jumpTarget={jumpTarget}
+            emptyState={emptyViewportContent}
+            onSelectFinding={(findingId, file) =>
+              dispatch({ type: 'SELECT_FINDING', findingId, file })
+            }
+            onJumpToLocation={handleJumpToLocation}
+          />
+        )}
 
         <AutopsyDrawer
           mode={state.mode}

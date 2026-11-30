@@ -76,16 +76,16 @@ export const LayerCapabilityStrip: React.FC<LayerCapabilityStripProps> = ({
                 type="button"
                 className="cap-badge cap-unavailable cap-badge-btn"
                 onClick={onOpenImport}
-                title={`${layerAvailability.L2.reason} Run: npx fluorodiff scan --json > fluororeport.json`}
+                title={`${layerAvailability.L2.reason} Run: node packages/cli/dist/index.js scan --json > fluororeport.json`}
               >
-                ▲ L2: LOCAL ONLY · Run <code>npx fluorodiff scan --json</code>
+                ▲ L2: LOCAL ONLY · Run <code>fluorodiff scan --json</code>
               </button>
             ) : (
               <span
                 className="cap-badge cap-unavailable"
-                title={`${layerAvailability.L2.reason} Run: npx fluorodiff scan --json > fluororeport.json`}
+                title={`${layerAvailability.L2.reason} Run: node packages/cli/dist/index.js scan --json > fluororeport.json`}
               >
-                ▲ L2: LOCAL ONLY · Run <code>npx fluorodiff scan --json</code>
+                ▲ L2: LOCAL ONLY · Run <code>fluorodiff scan --json</code>
               </span>
             )}
           </>

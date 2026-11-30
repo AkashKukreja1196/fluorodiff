@@ -248,7 +248,7 @@ export async function onRequestGet(context: CfContext): Promise<Response> {
       {
         error: 'GITHUB_RATE_LIMITED',
         message:
-          'GitHub API is currently rate-limited or unavailable. Import a local FluoroReport JSON (generated via npx fluorodiff scan --json) or retry after the rate-limit window.',
+          'GitHub API is currently rate-limited or unavailable. Import a local FluoroReport JSON (generated via node packages/cli/dist/index.js scan --json > fluororeport.json) or retry after the rate-limit window.',
         retryAfterSec: retryAfter,
         fallbackRecommended: true,
       },
@@ -306,7 +306,7 @@ export async function onRequestGet(context: CfContext): Promise<Response> {
       {
         error: 'GITHUB_RATE_LIMITED',
         message:
-          'GitHub PR files endpoint rate-limited. Import a local FluoroReport JSON (generated via npx fluorodiff scan --json) or retry after the rate-limit window.',
+          'GitHub PR files endpoint rate-limited. Import a local FluoroReport JSON (generated via node packages/cli/dist/index.js scan --json > fluororeport.json) or retry after the rate-limit window.',
         retryAfterSec: 60,
         fallbackRecommended: true,
       },

@@ -110,7 +110,7 @@ describe('Live PR GitHub Edge Proxy response handling', () => {
       fallbackRecommended: boolean;
     };
     expect(body.error).toBe('GITHUB_RATE_LIMITED');
-    expect(body.message).toContain('npx fluorodiff scan --json');
+    expect(body.message).toContain('node packages/cli/dist/index.js scan --json > fluororeport.json');
     expect(body.message.toLowerCase()).not.toContain('curated fixtures');
     expect(body.retryAfterSec).toBe(45);
     expect(body.fallbackRecommended).toBe(true);

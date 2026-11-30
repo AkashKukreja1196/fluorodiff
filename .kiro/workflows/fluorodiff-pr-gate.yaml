@@ -23,7 +23,7 @@ steps:
     fresh_context: true
     command: >
       node .kiro/hooks/scripts/validate-kiro-schemas.mjs &&
-      pnpm --filter @fluorodiff/cli exec fluorodiff preflight --check-symlinks --verify-kiro-clean
+      node packages/cli/dist/index.js preflight --check-symlinks --verify-kiro-clean
 
   - id: scan-fluorescence
     name: "Single-Pass 4-Layer Forensic Scan"
@@ -31,7 +31,7 @@ steps:
     type: command
     fresh_context: true
     command: >
-      pnpm --filter @fluorodiff/cli exec fluorodiff scan
+      node packages/cli/dist/index.js scan
       --base "${{ inputs.base_ref }}"
       --head "${{ inputs.head_ref }}"
       --contract .kiro/specs/fluorodiff-contract.json
@@ -46,7 +46,7 @@ steps:
     type: command
     fresh_context: true
     command: >
-      pnpm --filter @fluorodiff/cli exec fluorodiff verify-waivers
+      node packages/cli/dist/index.js verify-waivers
       --report .fluorodiff-work/report-before.json
       --waivers .kiro/specs/waivers.jsonl
 
@@ -57,7 +57,7 @@ steps:
     type: command
     fresh_context: true
     command: >
-      pnpm --filter @fluorodiff/cli exec fluorodiff repair-wrapper
+      node packages/cli/dist/index.js repair-wrapper
       --agent fluorodiff-exorcist
       --report .fluorodiff-work/report-before.json
       --max-passes 1
@@ -68,7 +68,7 @@ steps:
     type: command
     fresh_context: true
     command: >
-      pnpm --filter @fluorodiff/cli exec fluorodiff scan
+      node packages/cli/dist/index.js scan
       --base "${{ inputs.base_ref }}"
       --head "WORKTREE"
       --contract .kiro/specs/fluorodiff-contract.json

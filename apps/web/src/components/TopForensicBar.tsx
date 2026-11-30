@@ -23,6 +23,7 @@ export const TopForensicBar: React.FC<TopForensicBarProps> = ({
   onOpenImport,
 }) => {
   const isUv = theme === 'uv';
+  const showRevealPrompt = !isUv && blockingCount > 0;
 
   return (
     <header className="top-forensic-bar">
@@ -58,7 +59,7 @@ export const TopForensicBar: React.FC<TopForensicBarProps> = ({
           role="switch"
           aria-checked={isUv}
           aria-keyshortcuts="b"
-          className="btn btn-uv-toggle"
+          className={`btn btn-uv-toggle ${showRevealPrompt ? 'btn-uv-prompt' : ''}`}
           onClick={onToggleTheme}
           title="Toggle Sunlit / Ultraviolet Darkroom (Shortcut: B)"
         >
@@ -68,7 +69,9 @@ export const TopForensicBar: React.FC<TopForensicBarProps> = ({
           <span>
             {isUv
               ? `Ultraviolet Darkroom · ${blockingCount} exposed`
-              : 'Ultraviolet Darkroom'}
+              : showRevealPrompt
+                ? `Press [B] · Reveal ${blockingCount} hidden defect${blockingCount === 1 ? '' : 's'}`
+                : 'Ultraviolet Darkroom'}
           </span>
         </button>
 

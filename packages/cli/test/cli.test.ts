@@ -2,11 +2,12 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { analyzeFullRepo, type FluoroReport, WAIVER_GENESIS_HASH } from '@fluorodiff/core';
 import {
   checkRepoSymlinks,
   computeCanonicalWaiverEntryHash,
+  createCliProgram,
   EXIT_ALLOWLIST_VIOLATION,
   EXIT_BLOCKING_FINDINGS,
   EXIT_CLEAN,
@@ -96,6 +97,56 @@ describe('@fluorodiff/cli scan command exit codes', () => {
     expect(res.report?.schemaVersion).toBe('1.0.0');
     expect(res.report?.summary.totalBlocking).toBe(0);
     expect(res.report?.policyAlert.tampered).toBe(false);
+  });
+
+  it('accepts both --json and --format json CLI flags on scan', async () => {
+    const repo = createTempGitRepo();
+    fs.writeFileSync(
+      path.join(repo, 'src', 'app.ts'),
+      'export function add(a: number, b: number): number {\n  return a + b;\n}\nexport function sub(a: number, b: number): number {\n  return a - b;\n}\n',
+      'utf8',
+    );
+
+    const runCli = async (flagArgs: string[]): Promise<{ stdout: string; exitCode: number | string | undefined }> => {
+      const chunks: string[] = [];
+      const prevExitCode = process.exitCode;
+      process.exitCode = undefined;
+      const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+        chunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+        return true;
+      });
+      try {
+        const program = createCliProgram();
+        await program.parseAsync([
+          'node',
+          'fluorodiff',
+          'scan',
+          '--repo',
+          repo,
+          '--base',
+          'HEAD',
+          '--head',
+          'WORKTREE',
+          ...flagArgs,
+        ]);
+        return { stdout: chunks.join(''), exitCode: process.exitCode };
+      } finally {
+        spy.mockRestore();
+        process.exitCode = prevExitCode;
+      }
+    };
+
+    const withJsonAlias = await runCli(['--json']);
+    expect(withJsonAlias.exitCode).toBe(EXIT_CLEAN);
+    const parsedAlias = JSON.parse(withJsonAlias.stdout) as FluoroReport;
+    expect(parsedAlias.schemaVersion).toBe('1.0.0');
+    expect(parsedAlias.summary.totalBlocking).toBe(0);
+
+    const withFormatJson = await runCli(['--format', 'json']);
+    expect(withFormatJson.exitCode).toBe(EXIT_CLEAN);
+    const parsedFormat = JSON.parse(withFormatJson.stdout) as FluoroReport;
+    expect(parsedFormat.schemaVersion).toBe('1.0.0');
+    expect(parsedFormat.reportHash).toBe(parsedAlias.reportHash);
   });
 
   it('exits 1 when blocking findings exist (e.g. FD-L4-01 swallowed catch)', async () => {

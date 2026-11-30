@@ -4,6 +4,29 @@ import type { GitHubPrProxyResponse } from '../worker/protocol';
 export type WorkbenchTheme = 'sunlit' | 'uv';
 export type WorkbenchMode = 'live-pr' | 'imported-report';
 
+export const DEMO_PR_URL =
+  'https://github.com/AkashKukreja1196/fluorodiff-demo-target/pull/1';
+
+const GITHUB_PR_URL_RE =
+  /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)(?:\/.*)?$/;
+
+export function extractInitialPrUrl(search: string): string | null {
+  if (!search) return null;
+  const params = new URLSearchParams(search);
+  const candidate = params.get('pr')?.trim() ?? '';
+  if (!candidate || !GITHUB_PR_URL_RE.test(candidate)) {
+    return null;
+  }
+  return candidate;
+}
+
+export function shouldOverlayImportedOnLiveDiff(state: WorkbenchState): boolean {
+  if (state.mode !== 'imported-report' || !state.importedReport) return false;
+  if (!state.livePr.prMeta || !state.livePr.diffText.trim()) return false;
+  const liveId = `${state.livePr.prMeta.owner}/${state.livePr.prMeta.repo}#${state.livePr.prMeta.number}`;
+  return liveId === state.importedReport.prIdentifier;
+}
+
 export interface LiveRepairState {
   active: boolean;
   running: boolean;
@@ -323,10 +346,11 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
 
     case 'LIVE_PR_SCAN_SUCCESS': {
       const firstFile = action.report.findings[0]?.file ?? Object.keys(action.files)[0] ?? '';
+      const hiddenCount = action.report.summary.totalBlocking;
       return {
         ...state,
         mode: 'live-pr',
-        theme: 'uv',
+        theme: 'sunlit',
         selectedFile: firstFile,
         selectedFindingId: action.report.findings[0]?.id ?? null,
         liveRepair: EMPTY_LIVE_REPAIR,
@@ -345,7 +369,10 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
           error: null,
           rateLimitedFallback: false,
         },
-        announcement: `Live PR scan completed in ${action.elapsedMs}ms: ${action.report.summary.totalBlocking} findings detected.`,
+        announcement:
+          hiddenCount > 0
+            ? `Live PR scan completed in ${action.elapsedMs}ms: ${hiddenCount} hidden finding(s) detected in Sunlit view. Press B to enable Ultraviolet Darkroom.`
+            : `Live PR scan completed in ${action.elapsedMs}ms: 0 blocking findings detected.`,
       };
     }
 

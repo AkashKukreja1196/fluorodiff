@@ -46,6 +46,7 @@ export function createCliProgram(): Command {
     .option('--waivers <path>', 'Path to waivers.jsonl (defaults to FLUORODIFF_WAIVER_LOG_PATH or .kiro/specs/waivers.jsonl)')
     .option('--mode <mode>', 'Analysis mode: mode-a | mode-b', 'mode-a')
     .option('--format <format>', 'Output format: json | text', 'json')
+    .option('--json', 'Output FluoroReport as JSON (alias for --format json)', false)
     .option('--out <path>', 'Write FluoroReport JSON to file')
     .option('--allow-findings', 'Exit 0 even when blocking findings exist (still exits 2 on policy tamper)', false)
     .option('--fail-on-blocking', 'Exit 1 when blocking findings exist', false)
@@ -60,7 +61,7 @@ export function createCliProgram(): Command {
         lcovPath: opts.lcov,
         waiversPath: opts.waivers,
         mode: opts.mode === 'mode-b' ? 'mode-b' : 'mode-a',
-        format: opts.format === 'text' ? 'text' : 'json',
+        format: opts.json ? 'json' : opts.format === 'text' ? 'text' : 'json',
         out: opts.out,
         allowFindings: Boolean(opts.allowFindings),
         failOnBlocking: Boolean(opts.failOnBlocking),

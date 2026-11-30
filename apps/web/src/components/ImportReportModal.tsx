@@ -93,7 +93,7 @@ export const ImportReportModal: React.FC<ImportReportModalProps> = ({
         </p>
 
         <div className="code-block-mini" aria-label="CLI command to generate FluoroReport JSON">
-          npx fluorodiff scan --json &gt; fluororeport.json
+          node packages/cli/dist/index.js scan --json &gt; fluororeport.json
         </div>
 
         <div
