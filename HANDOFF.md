@@ -76,12 +76,9 @@
 Full tracking ledger: [`docs/SUBMISSION_LEDGER.md`](./docs/SUBMISSION_LEDGER.md) · Full audit & demo script: [`docs/PRE_SUBMISSION_AUDIT_AND_FIX_PLAN.md`](./docs/PRE_SUBMISSION_AUDIT_AND_FIX_PLAN.md)
 
 - [ ] **`FIX-08` (URGENT — before Dec 1, 2026 12:00 PM PT):** Submit the **4,000 Free Kiro Builder Credits** form (`https://forms.gle/ykuadfNyNdWdbJfH9`) + Didit ID verification (ensure Devpost profile name matches government ID exactly). Redeem code by Dec 4.
-- [ ] **`FIX-09` (Deploy Live URL — must stay up through Jan 29, 2027):**
-  1. Create a fine-grained read-only GitHub PAT (`GITHUB_READONLY_TOKEN` — public repos read-only, 5,000 req/hr).
-  2. Deploy `apps/web` to **Cloudflare Pages** (recommended so `caches.default` activates; Build command: `pnpm --filter @fluorodiff/core build && pnpm --filter @fluorodiff/web build`, Output dir: `apps/web/dist`) with `GITHUB_READONLY_TOKEN` set as an encrypted secret.
-  3. Verify `GET https://<prod>/api/health` returns `"authenticated": true` and 2nd `GET https://<prod>/api/github/pr?url=https://github.com/AkashKukreja1196/fluorodiff-demo-target/pull/1` returns `x-fluorodiff-cache: HIT`.
-  4. Set repo variable `FLUORODIFF_LIVE_URL=https://<prod>` in GitHub Settings so `.github/workflows/uptime-ping.yml` monitors `/api/health` every 6 hours.
-  5. Add the live URL (`https://<prod>/?pr=https://github.com/AkashKukreja1196/fluorodiff-demo-target/pull/1`) to `README.md` and Devpost.
+- [x] **`FIX-09` (Deployed on GitHub Pages — live through Jan 29, 2027):**
+  - Live URL: `https://akashkukreja1196.github.io/fluorodiff/?pr=https://github.com/AkashKukreja1196/fluorodiff-demo-target/pull/1`
+  - Auto-deployed on `main` via `.github/workflows/deploy-pages.yml` (`VITE_BASE_PATH=/fluorodiff/`) with direct `api.github.com` + `raw.githubusercontent.com` CORS fallback & `sessionStorage` cache.
 - [ ] **`FIX-10` (Demo Video & Final Submission — before Dec 4, 2026 2:00 PM PT):**
   1. Record the **`2:38` (`<2:45`)** 1080p60 public YouTube demo following [`docs/PRE_SUBMISSION_AUDIT_AND_FIX_PLAN.md`](./docs/PRE_SUBMISSION_AUDIT_AND_FIX_PLAN.md) §3 (0:00–0:15 Sunlit → `[B]` UV reveal on real PR #1 → live AST repair → CLI + LCOV Layer 2 JSON drop → MCP Elicitation + hooks → Companion Crew repo) + upload `.srt` captions.
   2. Publish third-party **Blog Post** explicitly mentioning **Kiroween 2026** (2,000 Kiro credits bonus) + public **Social Post** starting with **`#KiroweenHackathon26`** at character 0 (3-mo Kiro Pro+ bonus).
