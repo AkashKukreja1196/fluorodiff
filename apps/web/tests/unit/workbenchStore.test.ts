@@ -4,6 +4,8 @@ import {
   createInitialWorkbenchState,
   DEMO_PR_URL,
   extractInitialPrUrl,
+  getNavigableFindings,
+  reconstructBeforeContent,
   shouldOverlayImportedOnLiveDiff,
   workbenchReducer,
 } from '../../src/state/workbenchStore';
@@ -172,6 +174,112 @@ describe('workbenchStore P0/P1 behaviors', () => {
       fileName: 'other-report.json',
     });
     expect(shouldOverlayImportedOnLiveDiff(unrelatedImport)).toBe(false);
+  });
+
+  it('navigates active-layer findings deterministically with NEXT_FINDING / PREV_FINDING (J/K)', () => {
+    const f1 = makeFinding({ id: 'f-l1', layer: 'L1', file: 'src/a.ts', line: 10 });
+    const f2 = makeFinding({ id: 'f-l3', layer: 'L3', file: 'src/b.ts', line: 5 });
+    const f3 = makeFinding({ id: 'f-l4', layer: 'L4', file: 'src/b.ts', line: 5 });
+    const fWaived = makeFinding({ id: 'f-waived', layer: 'L4', file: 'src/c.ts', line: 1, waived: true });
+
+    const base = createInitialWorkbenchState();
+    let state = workbenchReducer(base, {
+      type: 'LIVE_PR_SCAN_SUCCESS',
+      prMeta: {
+        owner: 'acme',
+        repo: 'app',
+        number: 1,
+        title: 'Nav test',
+        url: DEMO_PR_URL,
+        baseSha: 'a',
+        headSha: 'b',
+        author: 'dev',
+      },
+      limits: { maxFiles: 25, truncated: false, totalMatchingFiles: 2, skippedFiles: [] },
+      cache: { hit: false, fetchedAt: '2026-12-03T00:00:00.000Z' },
+      files: { 'src/a.ts': '', 'src/b.ts': '' },
+      beforeFiles: {},
+      specsDirFiles: {},
+      diffText: '',
+      report: makeReport('acme/app#1', [f3, f1, fWaived, f2]),
+      elapsedMs: 10,
+    });
+
+    // Sorted order: src/a.ts:10 (f-l1), src/b.ts:5 L3 (f-l3), src/b.ts:5 L4 (f-l4) — waived excluded
+    expect(getNavigableFindings(state).map((f) => f.id)).toEqual(['f-l1', 'f-l3', 'f-l4']);
+
+    // Clear selection, then NEXT_FINDING selects index 0
+    state = workbenchReducer(state, { type: 'SELECT_FINDING', findingId: null });
+    state = workbenchReducer(state, { type: 'NEXT_FINDING' });
+    expect(state.selectedFindingId).toBe('f-l1');
+    expect(state.selectedFile).toBe('src/a.ts');
+    expect(state.announcement).toContain('Finding 1 of 3');
+
+    // Next -> f-l3 -> f-l4 -> wraps to f-l1
+    state = workbenchReducer(state, { type: 'NEXT_FINDING' });
+    expect(state.selectedFindingId).toBe('f-l3');
+    expect(state.selectedFile).toBe('src/b.ts');
+
+    state = workbenchReducer(state, { type: 'NEXT_FINDING' });
+    expect(state.selectedFindingId).toBe('f-l4');
+
+    state = workbenchReducer(state, { type: 'NEXT_FINDING' });
+    expect(state.selectedFindingId).toBe('f-l1');
+
+    // PREV_FINDING wraps backward from index 0 to last (f-l4)
+    state = workbenchReducer(state, { type: 'PREV_FINDING' });
+    expect(state.selectedFindingId).toBe('f-l4');
+
+    // Toggling off L3 skips f-l3 during navigation
+    state = workbenchReducer(state, { type: 'TOGGLE_LAYER', layer: 'L3' });
+    state = workbenchReducer(state, { type: 'PREV_FINDING' });
+    expect(state.selectedFindingId).toBe('f-l1');
+    expect(state.theme).toBe('sunlit');
+  });
+
+  it('stores optional githubToken strictly in-memory and supports clean error recovery', () => {
+    let state = createInitialWorkbenchState();
+    expect(state.livePr.githubToken).toBe('');
+
+    state = workbenchReducer(state, { type: 'SET_GITHUB_TOKEN', token: 'ghp_in_memory_only' });
+    expect(state.livePr.githubToken).toBe('ghp_in_memory_only');
+
+    state = workbenchReducer(state, {
+      type: 'LIVE_PR_SCAN_ERROR',
+      error: 'GitHub API rate limit reached',
+      errorCode: 'RATE_LIMITED',
+      rateLimitedFallback: true,
+    });
+    expect(state.livePr.loading).toBe(false);
+    expect(state.livePr.error).toContain('rate limit');
+    expect(state.livePr.errorCode).toBe('RATE_LIMITED');
+    expect(state.livePr.rateLimitedFallback).toBe(true);
+    expect(state.livePr.githubToken).toBe('ghp_in_memory_only');
+
+    state = workbenchReducer(state, { type: 'CLEAR_LIVE_PR_ERROR' });
+    expect(state.livePr.error).toBeNull();
+    expect(state.livePr.errorCode).toBeNull();
+    expect(state.livePr.rateLimitedFallback).toBe(false);
+
+    state = workbenchReducer(state, { type: 'LIVE_REPAIR_ERROR', error: 'AST repair timed out' });
+    expect(state.liveRepair.error).toBe('AST repair timed out');
+    state = workbenchReducer(state, { type: 'CLEAR_LIVE_REPAIR_ERROR' });
+    expect(state.liveRepair.error).toBeNull();
+
+    state = workbenchReducer(state, { type: 'CLEAR_GITHUB_TOKEN' });
+    expect(state.livePr.githubToken).toBe('');
+  });
+
+  it('reconstructBeforeContent handles added files, empty patches, and pure deletion hunks accurately', () => {
+    expect(reconstructBeforeContent('const x = 1;', '@@ -0,0 +1 @@\n+const x = 1;', 'added')).toBe('');
+    expect(reconstructBeforeContent('unchanged content', '', 'renamed')).toBe('unchanged content');
+
+    // Pure deletion hunk: deleting line 2 ("b") from ["a", "b", "c"] -> head is ["a", "c"]
+    const reconstructed = reconstructBeforeContent('a\nc', '@@ -2,1 +1,0 @@\n-b', 'modified');
+    expect(reconstructed).toBe('a\nb\nc');
+
+    // Reject pull/0 in extractInitialPrUrl
+    expect(extractInitialPrUrl('?pr=https://github.com/acme/repo/pull/0')).toBeNull();
   });
 });
 

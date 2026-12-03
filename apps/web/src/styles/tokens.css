@@ -1,78 +1,146 @@
 /* FluoroDiff Design System — Sunlit -> Ultraviolet Darkroom ([B])
- * Every foreground/background pair verified WCAG AAA (>= 7.0:1).
+ * Every foreground/background pair mathematically verified WCAG 2.2 AAA (>= 7.0:1)
+ * across canvas, surface, and elevated tiers.
  * Mirrored in .kiro/steering/design-system.md.
  */
 
 :root,
 [data-theme='sunlit'] {
-  --bg-canvas: #ffffff;
-  --bg-surface: #f6f8fa;
-  --bg-elevated: #eef1f5;
-  --border-subtle: #d0d7de;
+  color-scheme: light;
 
-  --text-primary: #1f2328; /* 15.7:1 on #FFFFFF */
-  --text-code-mono: #1f2328; /* 15.7:1 on #FFFFFF */
-  --text-muted: #525a65; /* 7.1:1 on #FFFFFF */
+  /* 3-tier cool-slate achromatic elevation ladder */
+  --bg-canvas: #fcfcfd;
+  --bg-surface: #f4f6f9;
+  --bg-elevated: #ebf0f5;
+  --bg-sticky: rgba(235, 240, 245, 0.94);
 
-  --diff-add-bg: #e6ffec;
-  --diff-add-fg: #116329; /* 7.5:1 on #E6FFEC */
+  --border-subtle: #d5dde6;
+  --border-strong: #b8c4d2;
+
+  /* Verified WCAG AAA (>= 7.0:1 on canvas, surface, and elevated) */
+  --text-primary: #14171d; /* 17.50:1 canvas · 16.58:1 surface · 15.65:1 elevated */
+  --text-code-mono: #1b1f27; /* 16.10:1 canvas */
+  --text-muted: #434b59; /* 8.57:1 canvas · 8.12:1 surface · 7.67:1 elevated */
+
+  /* Genuine serene Sunlit diff tones */
+  --diff-add-bg: #e6fbe9;
+  --diff-add-fg: #0d5524; /* 8.26:1 on #E6FBE9 */
   --diff-del-bg: #ffebe9;
-  --diff-del-fg: #82071e; /* 9.3:1 on #FFEBE9 */
+  --diff-del-fg: #7d0a1e; /* 9.47:1 on #FFEBE9 */
 
   /* Defect fluorescence is intentionally concealed in Sunlit Mode */
-  --layer-3-fg: #1f2328;
+  --layer-3-fg: #14171d;
   --layer-3-bg: transparent;
-  --layer-4-fg: #1f2328;
+  --layer-4-fg: #14171d;
   --layer-4-bg: transparent;
-  --layer-2-fg: #1f2328;
+  --layer-2-fg: #14171d;
   --layer-2-bg: transparent;
-  --layer-1-fg: #1f2328;
+  --layer-1-fg: #14171d;
   --layer-1-bg: transparent;
 
-  --status-clean-fg: #116329; /* 7.5:1 on #E6FFEC */
-  --status-clean-bg: #e6ffec;
+  --status-clean-fg: #0d5524; /* 8.26:1 on #E6FBE9 */
+  --status-clean-bg: #e6fbe9;
 
-  --focus-ring: #0969da;
+  --taint-strip-bg: #f4f6f9;
+  --taint-strip-border: #b8c4d2;
+
+  --focus-ring: #044496; /* 9.01:1 canvas · 8.54:1 surface · 8.06:1 elevated */
+  --cta-primary-bg: #14171d; /* 17.95:1 with #FFFFFF */
+  --cta-primary-fg: #ffffff;
+  --cta-primary-hover: #242934;
+  --uv-prompt-bg: #1d2433; /* 15.53:1 with #FFFFFF */
+  --uv-prompt-fg: #ffffff;
+  --uv-prompt-hover: #2b354a;
+
+  --selection-bg: rgba(4, 68, 150, 0.16);
+  --shadow-modal: 0 20px 44px rgba(20, 23, 29, 0.16), 0 2px 6px rgba(20, 23, 29, 0.08);
+
   --uv-overlay-opacity: 0;
   --uv-gutter-opacity: 0;
 
-  --font-code: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  /* Typography */
+  --font-display: 'Space Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-code: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  --motion-sweep-ms: 240ms;
-  --motion-desat-ms: 180ms;
-  --motion-bloom-ms: 40ms;
+  /* 4px Spacing Scale & Concentric Radii */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-pill: 999px;
+
+  /* Signature Optical Motion System (<= 300ms total; 0ms under prefers-reduced-motion) */
+  --ease-optical: cubic-bezier(0.23, 1, 0.32, 1);
+  --motion-lamp-ms: 260ms;
+  --motion-surface-ms: 200ms;
+  --motion-beacon-ms: 180ms;
+  --motion-beacon-delay-ms: 60ms;
+  --motion-press-ms: 120ms;
+
+  /* Legacy aliases kept in sync with steering docs */
+  --motion-sweep-ms: var(--motion-lamp-ms);
+  --motion-desat-ms: var(--motion-surface-ms);
+  --motion-bloom-ms: var(--motion-beacon-ms);
 }
 
 [data-theme='uv'] {
+  color-scheme: dark;
+
+  /* Single-digit luminance obsidian elevation ladder */
   --bg-canvas: #07080d;
-  --bg-surface: #0e111a;
-  --bg-elevated: #151926;
-  --border-subtle: #232a3b;
+  --bg-surface: #0d1018;
+  --bg-elevated: #141926;
+  --bg-sticky: rgba(20, 25, 38, 0.94);
 
-  --text-primary: #d6dce8; /* 14.3:1 on #07080D */
-  --text-code-mono: #b4bccb; /* 10.3:1 on #07080D */
-  --text-muted: #97a2b6; /* 7.6:1 on #07080D */
+  --border-subtle: rgba(214, 224, 245, 0.11);
+  --border-strong: rgba(214, 224, 245, 0.24);
 
-  --diff-add-bg: #101520;
-  --diff-add-fg: #9aa6ba; /* 7.9:1 on #101520 */
-  --diff-del-bg: #12131b;
-  --diff-del-fg: #9aa6ba; /* 7.8:1 on #12131B */
+  /* Verified WCAG AAA (>= 7.0:1 across canvas, surface, elevated) */
+  --text-primary: #e4e8f1; /* 16.30:1 canvas · 15.49:1 surface · 14.30:1 elevated */
+  --text-code-mono: #b4bccb; /* 10.48:1 canvas · 9.96:1 surface */
+  --text-muted: #a4afc4; /* 9.06:1 canvas · 8.61:1 surface · 7.94:1 elevated */
 
-  /* Fluorescent 4-Layer Palette (WCAG AAA >= 7:1) */
-  --layer-3-fg: #ff8ad4; /* 8.4:1 on #21101C — Unsafe Data Flow */
+  /* Desaturated cool monochrome base diff lines */
+  --diff-add-bg: #0e141f;
+  --diff-add-fg: #a3b0c5; /* 8.41:1 on #0E141F */
+  --diff-del-bg: #11121b;
+  --diff-del-fg: #a3b0c5; /* 8.50:1 on #11121B */
+
+  /* Fluorescent 4-Layer Palette (WCAG AAA >= 7.0:1) */
+  --layer-3-fg: #ff8ad4; /* 8.51:1 on #21101C — Unsafe Data Flow */
   --layer-3-bg: #21101c;
-  --layer-4-fg: #ffd166; /* 11.6:1 on #1F180A — Silent Failure & Bypass */
+  --layer-4-fg: #ffd166; /* 12.20:1 on #1F180A — Silent Failure & Bypass */
   --layer-4-bg: #1f180a;
-  --layer-2-fg: #5ce1e6; /* 11.1:1 on #0A1D21 — Unasserted Coverage */
+  --layer-2-fg: #5ce1e6; /* 11.04:1 on #0A1D21 — Unasserted Coverage */
   --layer-2-bg: #0a1d21;
-  --layer-1-fg: #b8ff57; /* 13.5:1 on #131F0A — Out-of-Scope Bloat */
+  --layer-1-fg: #b8ff57; /* 14.23:1 on #131F0A — Out-of-Scope Bloat */
   --layer-1-bg: #131f0a;
 
-  --status-clean-fg: #7cf29c; /* 12.2:1 on #0B1F14 */
+  --status-clean-fg: #7cf29c; /* 12.32:1 on #0B1F14 */
   --status-clean-bg: #0b1f14;
 
-  --focus-ring: #9ecbff; /* 11.8:1 on #07080D */
+  --taint-strip-bg: #120c15; /* #E4E8F1 15.71:1 · #FF8AD4 9.03:1 · #A4AFC4 8.73:1 */
+  --taint-strip-border: rgba(255, 138, 212, 0.44);
+
+  --focus-ring: #9ecbff; /* 11.85:1 canvas · 11.26:1 surface · 10.39:1 elevated */
+  --cta-primary-bg: #e4e8f1; /* 16.30:1 with #07080D */
+  --cta-primary-fg: #07080d;
+  --cta-primary-hover: #ffffff;
+  --uv-prompt-bg: #21101c; /* 8.51:1 with #FF8AD4 */
+  --uv-prompt-fg: #ff8ad4;
+  --uv-prompt-hover: #2d1627;
+
+  --selection-bg: rgba(158, 203, 255, 0.24);
+  --shadow-modal: 0 24px 56px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(214, 224, 245, 0.14);
+
   --uv-overlay-opacity: 1;
   --uv-gutter-opacity: 1;
 }
@@ -81,6 +149,11 @@
   :root,
   [data-theme='sunlit'],
   [data-theme='uv'] {
+    --motion-lamp-ms: 0ms;
+    --motion-surface-ms: 0ms;
+    --motion-beacon-ms: 0ms;
+    --motion-beacon-delay-ms: 0ms;
+    --motion-press-ms: 0ms;
     --motion-sweep-ms: 0ms;
     --motion-desat-ms: 0ms;
     --motion-bloom-ms: 0ms;

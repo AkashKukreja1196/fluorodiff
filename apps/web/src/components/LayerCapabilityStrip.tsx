@@ -11,11 +11,11 @@ export interface LayerCapabilityStripProps {
   onOpenImport?: () => void;
 }
 
-const ORDERED_PILLS: Array<{ layer: LayerId; shortcut: string }> = [
-  { layer: 'L1', shortcut: '1' },
-  { layer: 'L2', shortcut: '2' },
-  { layer: 'L3', shortcut: '3' },
-  { layer: 'L4', shortcut: '4' },
+const ORDERED_PILLS: Array<{ layer: LayerId; shortcut: string; shortName: string }> = [
+  { layer: 'L1', shortcut: '1', shortName: 'Scope' },
+  { layer: 'L2', shortcut: '2', shortName: 'Coverage' },
+  { layer: 'L3', shortcut: '3', shortName: 'Taint' },
+  { layer: 'L4', shortcut: '4', shortName: 'Bypass' },
 ];
 
 export const LayerCapabilityStrip: React.FC<LayerCapabilityStripProps> = ({
@@ -29,7 +29,7 @@ export const LayerCapabilityStrip: React.FC<LayerCapabilityStripProps> = ({
   return (
     <div className="layer-strip" role="region" aria-label="Forensic Layer Filters and Capabilities">
       <div className="layer-pills">
-        {ORDERED_PILLS.map(({ layer, shortcut }) => {
+        {ORDERED_PILLS.map(({ layer, shortcut, shortName }) => {
           const meta = LAYER_META[layer];
           const pressed = activeLayers[layer];
           const count = countsByLayer[layer];
@@ -41,13 +41,18 @@ export const LayerCapabilityStrip: React.FC<LayerCapabilityStripProps> = ({
               data-layer={layer}
               aria-pressed={pressed}
               aria-keyshortcuts={shortcut}
+              aria-label={`${meta.name} (${layer}): ${count} finding${count === 1 ? '' : 's'}, ${pressed ? 'shown' : 'hidden'}. Shortcut ${shortcut}.`}
               onClick={() => onToggleLayer(layer)}
-              title={`${meta.name} (Shortcut: ${shortcut})`}
+              title={`${meta.name} (${layer}) · Shortcut [${shortcut}]`}
             >
-              <span aria-hidden="true">[{shortcut}]</span>
-              <span aria-hidden="true">{meta.glyph}</span>
-              <span>{meta.name}</span>
-              <strong>{count}</strong>
+              <span className="layer-pill-key" aria-hidden="true">
+                {shortcut}
+              </span>
+              <span className="layer-pill-glyph" aria-hidden="true">
+                {meta.glyph}
+              </span>
+              <span>{shortName}</span>
+              <span className="layer-pill-count">{count}</span>
             </button>
           );
         })}
@@ -56,20 +61,32 @@ export const LayerCapabilityStrip: React.FC<LayerCapabilityStripProps> = ({
       <div className="capability-badges" aria-label="Layer Availability Status">
         {mode === 'live-pr' ? (
           <>
-            <span className="cap-badge" title={layerAvailability.L3.reason}>
-              ✕ L3: LIVE · Intra-PR Syntactic + Sanitizer Allowlist
+            <span
+              className="cap-badge"
+              title={`Layer 3 Unsafe Data Flow: ${layerAvailability.L3.reason}`}
+              aria-label={`Layer 3 live: ${layerAvailability.L3.reason}`}
+            >
+              <span className="cap-badge-live-dot" aria-hidden="true" />
+              <span aria-hidden="true">✕</span> L3 Syntactic
             </span>
-            <span className="cap-badge" title={layerAvailability.L4.reason}>
-              ⊘ L4: LIVE · 6-Rule TS AST
+            <span
+              className="cap-badge"
+              title={`Layer 4 Silent Failure & Bypass: ${layerAvailability.L4.reason}`}
+              aria-label={`Layer 4 live: ${layerAvailability.L4.reason}`}
+            >
+              <span className="cap-badge-live-dot" aria-hidden="true" />
+              <span aria-hidden="true">⊘</span> L4 AST
             </span>
             <span
               className={`cap-badge ${layerAvailability.L1.status === 'unavailable' ? 'cap-unavailable' : ''}`}
-              title={layerAvailability.L1.reason}
+              title={`Layer 1 Out-of-Scope Bloat: ${layerAvailability.L1.reason}`}
+              aria-label={`Layer 1 ${layerAvailability.L1.status}: ${layerAvailability.L1.reason}`}
             >
-              ◆ L1:{' '}
-              {layerAvailability.L1.status === 'active'
-                ? 'ACTIVE (.kiro/specs/ found)'
-                : 'UNAVAILABLE (No .kiro/specs/)'}
+              {layerAvailability.L1.status === 'active' && (
+                <span className="cap-badge-live-dot" aria-hidden="true" />
+              )}
+              <span aria-hidden="true">◆</span>{' '}
+              {layerAvailability.L1.status === 'active' ? 'L1 Specs · Active' : 'L1 No Specs'}
             </span>
             {onOpenImport ? (
               <button
@@ -77,23 +94,27 @@ export const LayerCapabilityStrip: React.FC<LayerCapabilityStripProps> = ({
                 className="cap-badge cap-unavailable cap-badge-btn"
                 onClick={onOpenImport}
                 title={`${layerAvailability.L2.reason} Run: node packages/cli/dist/index.js scan --json > fluororeport.json`}
+                aria-label="Layer 2 Unasserted Coverage requires local CLI JSON report. Click to import FluoroReport.json."
               >
-                ▲ L2: LOCAL ONLY · Run <code>fluorodiff scan --json</code>
+                <span aria-hidden="true">▲</span> L2 CLI Only ↗
               </button>
             ) : (
               <span
                 className="cap-badge cap-unavailable"
                 title={`${layerAvailability.L2.reason} Run: node packages/cli/dist/index.js scan --json > fluororeport.json`}
               >
-                ▲ L2: LOCAL ONLY · Run <code>fluorodiff scan --json</code>
+                <span aria-hidden="true">▲</span> L2 CLI Only
               </span>
             )}
           </>
         ) : (
           <>
-            <span className="cap-badge">Local CLI · Full 4-Layer Forensic</span>
-            <span className="cap-badge">L3 Typecheck Taint (depth ≤ 3)</span>
-            <span className="cap-badge">L2 Vitest v8 LCOV + 1-Hop Helper</span>
+            <span className="cap-badge">
+              <span className="cap-badge-live-dot" aria-hidden="true" />
+              CLI 4-Layer Report
+            </span>
+            <span className="cap-badge">L3 Typecheck ≤ 3</span>
+            <span className="cap-badge">L2 Vitest LCOV</span>
           </>
         )}
       </div>

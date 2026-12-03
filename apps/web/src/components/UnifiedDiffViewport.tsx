@@ -17,6 +17,7 @@ export interface UnifiedDiffViewportProps {
   analysisMode: 'full_typecheck' | 'syntactic_intra_pr';
   jumpTarget: { file: string; line: number; nonce: number } | null;
   emptyState?: React.ReactNode;
+  onToggleTheme?: () => void;
   onSelectFinding: (findingId: string, file: string) => void;
   onJumpToLocation: (file: string, line: number, col: number) => void;
 }
@@ -31,6 +32,7 @@ export const UnifiedDiffViewport: React.FC<UnifiedDiffViewportProps> = ({
   analysisMode,
   jumpTarget,
   emptyState,
+  onToggleTheme,
   onSelectFinding,
   onJumpToLocation,
 }) => {
@@ -50,10 +52,12 @@ export const UnifiedDiffViewport: React.FC<UnifiedDiffViewportProps> = ({
 
   if (!file) {
     return (
-      <main className="diff-viewport" aria-label="Unified Diff Viewport">
+      <main id="main-content" tabIndex={-1} className="diff-viewport" aria-label="Unified Diff Viewport">
         {emptyState ?? (
-          <div style={{ padding: 24, color: 'var(--text-muted)' }}>
-            Select a file from the rail or scan a public GitHub PR to inspect its forensic diff.
+          <div className="empty-hero">
+            <p className="empty-hero-lead">
+              Select a file from the rail or scan a public GitHub PR to inspect its forensic diff.
+            </p>
           </div>
         )}
       </main>
@@ -61,16 +65,40 @@ export const UnifiedDiffViewport: React.FC<UnifiedDiffViewportProps> = ({
   }
 
   const clearedSet = new Set(clearedLines);
+  const fileFindingCount = findings.filter(
+    (f) => f.file === file.path && activeLayers.has(f.layer) && !f.waived,
+  ).length;
 
   return (
-    <main className="diff-viewport" aria-label={`Unified diff for ${file.path}`}>
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="diff-viewport"
+      aria-label={`Unified diff for ${file.path}`}
+    >
       <div className="diff-file-header">
-        <strong>{file.path}</strong>
-        <span style={{ color: 'var(--text-muted)' }}>
-          {isUv
-            ? 'Ultraviolet Darkroom active · Deterministic stacking L3 > L4 > L2 > L1'
-            : 'Sunlit Diff View · Press [B] to reveal ultraviolet findings'}
-        </span>
+        <h1 className="diff-file-path" translate="no">
+          {file.path}
+        </h1>
+        <div className="diff-file-meta">
+          {isUv ? (
+            <span>Stacking: L3 ✕ &gt; L4 ⊘ &gt; L2 ▲ &gt; L1 ◆</span>
+          ) : fileFindingCount > 0 && onToggleTheme ? (
+            <>
+              <span>
+                {fileFindingCount} hidden defect{fileFindingCount === 1 ? '' : 's'} in file
+              </span>
+              <button type="button" className="btn btn-sm" onClick={onToggleTheme}>
+                <kbd className="kbd-badge" aria-hidden="true">
+                  B
+                </kbd>
+                <span>Turn Off Lights</span>
+              </button>
+            </>
+          ) : (
+            <span>Sunlit Diff · Press [B] for Blacklight</span>
+          )}
+        </div>
       </div>
 
       <table className="diff-table">
@@ -111,6 +139,9 @@ export const UnifiedDiffViewport: React.FC<UnifiedDiffViewportProps> = ({
                 }. Press Enter to inspect.`
               : undefined;
 
+            const signChar =
+              row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : row.kind === 'ctx' ? ' ' : '';
+
             return (
               <React.Fragment key={`${file.path}:${idx}`}>
                 <tr
@@ -128,10 +159,13 @@ export const UnifiedDiffViewport: React.FC<UnifiedDiffViewportProps> = ({
                         type="button"
                         className={`gutter-btn fg-${stack.primary.layer}`}
                         aria-label={srLineLabel}
+                        aria-hidden={!isUv || undefined}
                         tabIndex={isUv ? 0 : -1}
                         onClick={() => onSelectFinding(stack.primary.id, file.path)}
                       >
-                        <span aria-hidden="true">{stack.primary.glyph}</span>
+                        <span className="gutter-glyph-core" aria-hidden="true">
+                          {stack.primary.glyph}
+                        </span>
                         {stack.secondary.length > 0 && (
                           <span className="gutter-stack-count">+{stack.secondary.length}</span>
                         )}
@@ -139,29 +173,32 @@ export const UnifiedDiffViewport: React.FC<UnifiedDiffViewportProps> = ({
                     ) : isCleared ? (
                       <span
                         className="gutter-btn fg-clean"
+                        role="img"
+                        aria-label="Cleared by Live In-Browser AST Repair"
+                        aria-hidden={!isUv || undefined}
                         title="Cleared by Live In-Browser AST Repair"
                       >
-                        ✓
+                        <span className="gutter-glyph-core" aria-hidden="true">
+                          ✓
+                        </span>
                       </span>
                     ) : null}
                   </td>
                   <td className="cell-lineno">{row.oldLine ?? ''}</td>
-                  <td className="cell-lineno">{row.newLine ?? ''}</td>
+                  <td className="cell-lineno cell-lineno-new">{row.newLine ?? ''}</td>
                   <td className="cell-code">
                     <div className="code-line-wrap">
-                      <span>
-                        {row.kind === 'add'
-                          ? '+'
-                          : row.kind === 'del'
-                            ? '-'
-                            : row.kind === 'ctx'
-                              ? ' '
-                              : ''}
-                        {row.text}
+                      <span className="code-line-text" translate="no">
+                        {signChar && (
+                          <span className="diff-sign" aria-hidden="true">
+                            {signChar}
+                          </span>
+                        )}
+                        <span>{row.text}</span>
                       </span>
 
                       {stack && stack.secondary.length > 0 && (
-                        <span className="secondary-chips">
+                        <span className="secondary-chips" aria-hidden={!isUv || undefined}>
                           {stack.secondary.map((sec) => (
                             <button
                               key={sec.id}

@@ -1,7 +1,9 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FluoroReportSchema, type FluoroReport } from '@fluorodiff/core/schema';
 
 const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]):not([tabindex="-1"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export interface ImportReportModalProps {
   open: boolean;
@@ -43,8 +45,58 @@ export const ImportReportModal: React.FC<ImportReportModalProps> = ({
   onImportSuccess,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const dropzoneRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
   const [dragActive, setDragActive] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    setErrors([]);
+    dropzoneRef.current?.focus();
+
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+
+      if (e.key === 'Tab' && panelRef.current) {
+        const focusables = Array.from(
+          panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        const active = document.activeElement as HTMLElement | null;
+
+        if (e.shiftKey) {
+          if (!active || active === first || !panelRef.current.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !panelRef.current.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      previousFocusRef.current?.focus();
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -79,24 +131,30 @@ export const ImportReportModal: React.FC<ImportReportModalProps> = ({
       aria-labelledby="import-modal-title"
       onClick={onClose}
     >
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+      <div ref={panelRef} className="modal-panel" onClick={(e) => e.stopPropagation()}>
         <div className="meta-row">
-          <h2 id="import-modal-title" style={{ margin: 0, fontSize: 15 }}>
+          <h2 id="import-modal-title" className="modal-title">
             Import Local FluoroReport JSON
           </h2>
-          <span className="cap-badge">Local Only — Never Uploaded</span>
+          <span className="cap-badge">Local Only · 0 Bytes Uploaded</span>
         </div>
 
-        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)' }}>
+        <p className="drawer-card-muted">
           Validated strictly client-side against <code>FluoroReportSchema</code> v1.0.0 (10 MB cap).
-          Zero bytes leave your browser. Generate a full 4-layer report locally with:
+          Generate a full 4-layer report locally (including Layer 2 Vitest LCOV) with:
         </p>
 
-        <div className="code-block-mini" aria-label="CLI command to generate FluoroReport JSON">
+        <div
+          className="code-block-mini"
+          translate="no"
+          aria-label="CLI command to generate FluoroReport JSON"
+        >
           node packages/cli/dist/index.js scan --json &gt; fluororeport.json
         </div>
 
-        <div
+        <button
+          ref={dropzoneRef}
+          type="button"
           className={`dropzone-box ${dragActive ? 'drag-active' : ''}`}
           onDragOver={(e) => {
             e.preventDefault();
@@ -110,41 +168,34 @@ export const ImportReportModal: React.FC<ImportReportModalProps> = ({
             if (file) processFile(file);
           }}
           onClick={() => inputRef.current?.click()}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') inputRef.current?.click();
-          }}
         >
           <strong>Drop FluoroReport.json here</strong>
-          <div style={{ marginTop: 4, fontSize: 12, color: 'var(--text-muted)' }}>
-            or click to browse local files
-          </div>
-          <input
-            ref={inputRef}
-            type="file"
-            accept=".json,application/json"
-            className="sr-only"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) processFile(file);
-            }}
-          />
-        </div>
+          <span className="dropzone-subtext">or press Enter / click to browse local files</span>
+        </button>
+
+        <input
+          ref={inputRef}
+          type="file"
+          name="fluoroReportFile"
+          accept=".json,application/json"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) processFile(file);
+          }}
+        />
 
         {errors.length > 0 && (
-          <div
-            role="alert"
-            className="code-block-mini"
-            style={{ borderColor: 'var(--layer-3-fg)', color: 'var(--layer-3-fg)' }}
-          >
+          <div role="alert" className="code-block-mini modal-error-box">
             {errors.map((err, i) => (
               <div key={i}>• {err}</div>
             ))}
           </div>
         )}
 
-        <div className="meta-row" style={{ justifyContent: 'flex-end' }}>
+        <div className="modal-footer">
           <button type="button" className="btn" onClick={onClose}>
             Close
           </button>

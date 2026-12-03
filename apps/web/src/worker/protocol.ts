@@ -35,6 +35,8 @@ export interface GitHubPrProxyResponse {
   cache: {
     hit: boolean;
     fetchedAt: string;
+    headSha?: string;
+    source?: 'edge-proxy' | 'github-direct';
   };
 }
 

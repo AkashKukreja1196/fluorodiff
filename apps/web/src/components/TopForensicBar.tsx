@@ -27,9 +27,22 @@ export const TopForensicBar: React.FC<TopForensicBarProps> = ({
 
   return (
     <header className="top-forensic-bar">
-      <div className="bar-group">
+      <div className="bar-group bar-group-primary">
         <div className="brand-mark">
-          <span className="brand-dot" aria-hidden="true" />
+          <svg
+            className="brand-prism"
+            viewBox="0 0 16 16"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M8 1.75L14.25 12.75H1.75L8 1.75Z"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinejoin="round"
+            />
+            <circle cx="8" cy="9.5" r="1.6" fill="currentColor" />
+          </svg>
           <span>FluoroDiff</span>
         </div>
 
@@ -39,20 +52,27 @@ export const TopForensicBar: React.FC<TopForensicBarProps> = ({
           </label>
           <input
             id="pr-url-input"
+            name="prUrl"
             type="url"
             className="pr-url-input"
-            placeholder="https://github.com/owner/repo/pull/123"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="https://github.com/owner/repo/pull/1…"
             value={prUrl}
             onChange={(e) => onChangePrUrl(e.target.value)}
             required
           />
-          <button type="submit" className="btn" disabled={prLoading || !prUrl.trim()}>
-            {prLoading ? 'Scanning…' : 'Scan Public PR'}
+          <button
+            type="submit"
+            className="btn btn-scan-submit"
+            disabled={prLoading || !prUrl.trim()}
+          >
+            {prLoading ? 'Scanning…' : 'Scan PR'}
           </button>
         </form>
       </div>
 
-      <div className="bar-group">
+      <div className="bar-group bar-group-actions">
         <button
           id="uv-toggle-btn"
           type="button"
@@ -63,21 +83,22 @@ export const TopForensicBar: React.FC<TopForensicBarProps> = ({
           onClick={onToggleTheme}
           title="Toggle Sunlit / Ultraviolet Darkroom (Shortcut: B)"
         >
-          <span className="kbd-badge" aria-hidden="true">
+          <kbd className="kbd-badge" aria-hidden="true">
             B
-          </span>
+          </kbd>
+          <span className="lamp-filament" aria-hidden="true" />
           <span>
             {isUv
-              ? `Ultraviolet Darkroom · ${blockingCount} exposed`
+              ? `Darkroom · ${blockingCount} exposed`
               : showRevealPrompt
-                ? `Press [B] · Reveal ${blockingCount} hidden defect${blockingCount === 1 ? '' : 's'}`
-                : 'Ultraviolet Darkroom'}
+                ? `Expose ${blockingCount} hidden defect${blockingCount === 1 ? '' : 's'}`
+                : 'Blacklight'}
           </span>
         </button>
 
         <button
           type="button"
-          className="btn"
+          className="btn btn-ghost"
           onClick={onOpenImport}
           title="Import local FluoroReport JSON (100% client-side)"
         >

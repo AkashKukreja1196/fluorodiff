@@ -12,6 +12,17 @@ export interface FileTreeRailProps {
   onToggleCollapse: () => void;
 }
 
+function splitFilePath(filePath: string): { dir: string; base: string } {
+  const lastSlash = filePath.lastIndexOf('/');
+  if (lastSlash === -1) {
+    return { dir: '', base: filePath };
+  }
+  return {
+    dir: filePath.slice(0, lastSlash + 1),
+    base: filePath.slice(lastSlash + 1),
+  };
+}
+
 export const FileTreeRail: React.FC<FileTreeRailProps> = ({
   files,
   selectedFile,
@@ -27,12 +38,13 @@ export const FileTreeRail: React.FC<FileTreeRailProps> = ({
       aria-label="Changed Files"
     >
       <div className="rail-header">
-        {!collapsed && <span>Changed Files ({files.length})</span>}
+        {!collapsed && <span>Files ({files.length})</span>}
         <button
           type="button"
           className="rail-toggle-btn"
           onClick={onToggleCollapse}
           aria-expanded={!collapsed}
+          aria-label={collapsed ? 'Expand file tree' : 'Collapse file tree'}
           title={collapsed ? 'Expand file tree' : 'Collapse file tree'}
         >
           {collapsed ? '»' : '«'}
@@ -41,36 +53,45 @@ export const FileTreeRail: React.FC<FileTreeRailProps> = ({
 
       {!collapsed && (
         <ul className="file-tree-list">
-          {files.map((filePath) => {
-            const primary = getPrimaryFileFinding(findings, filePath, activeLayers);
-            const count = findings.filter(
-              (f) => f.file === filePath && activeLayers.has(f.layer) && !f.waived,
-            ).length;
-            const isSelected = filePath === selectedFile;
+          {files.length === 0 ? (
+            <li className="file-tree-empty">No files scanned yet.</li>
+          ) : (
+            files.map((filePath) => {
+              const primary = getPrimaryFileFinding(findings, filePath, activeLayers);
+              const count = findings.filter(
+                (f) => f.file === filePath && activeLayers.has(f.layer) && !f.waived,
+              ).length;
+              const isSelected = filePath === selectedFile;
+              const { dir, base } = splitFilePath(filePath);
 
-            return (
-              <li key={filePath}>
-                <button
-                  type="button"
-                  className="file-tree-item"
-                  aria-current={isSelected ? 'true' : undefined}
-                  onClick={() => onSelectFile(filePath)}
-                  title={filePath}
-                >
-                  <span className="file-tree-name">{filePath}</span>
-                  {primary && (
-                    <span
-                      className={`file-tree-glyph fg-${primary.layer}`}
-                      title={`${LAYER_META[primary.layer].name} (${count} blocking)`}
-                    >
-                      {primary.glyph}
-                      {count > 1 ? ` ${count}` : ''}
+              return (
+                <li key={filePath}>
+                  <button
+                    type="button"
+                    className="file-tree-item"
+                    data-primary-layer={primary?.layer}
+                    aria-current={isSelected ? 'true' : undefined}
+                    onClick={() => onSelectFile(filePath)}
+                    title={filePath}
+                  >
+                    <span className="file-tree-path" translate="no">
+                      <span className="file-tree-base">{base}</span>
+                      {dir && <span className="file-tree-dir">{dir}</span>}
                     </span>
-                  )}
-                </button>
-              </li>
-            );
-          })}
+                    {primary && (
+                      <span
+                        className={`file-tree-glyph fg-${primary.layer}`}
+                        title={`${LAYER_META[primary.layer].name} (${count} blocking)`}
+                      >
+                        <span aria-hidden="true">{primary.glyph}</span>
+                        <span>{count}</span>
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })
+          )}
         </ul>
       )}
     </aside>

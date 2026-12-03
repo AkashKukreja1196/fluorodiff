@@ -59,27 +59,33 @@ export const ImportedFindingsInspector: React.FC<ImportedFindingsInspectorProps>
   );
 
   return (
-    <main className="diff-viewport" aria-label="Imported FluoroReport Forensic Findings Inspector">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="diff-viewport"
+      aria-label="Imported FluoroReport Forensic Findings Inspector"
+    >
       <div className="diff-file-header">
-        <div>
-          <strong>Forensic Findings Inspector · {report.prIdentifier}</strong>
-          {fileName && (
-            <span style={{ marginLeft: 8, color: 'var(--text-muted)' }}>({fileName})</span>
-          )}
-        </div>
-        <span style={{ color: 'var(--text-muted)' }}>
+        <h1 className="diff-file-path">
+          <span>Forensic Findings Inspector · </span>
+          <span translate="no">{report.prIdentifier}</span>
+          {fileName && <span className="pr-provenance-title"> ({fileName})</span>}
+        </h1>
+        <span className="diff-file-meta">
           {visibleCount} finding{visibleCount === 1 ? '' : 's'} shown · Click any finding to inspect
-          in Autopsy Drawer
         </span>
       </div>
 
       <div className="imported-inspector">
         {groups.length === 0 ? (
-          <div className="drawer-card" style={{ padding: 20 }}>
+          <div className="drawer-card">
             <h3 className="drawer-card-title">
-              <span className="fg-clean">✓</span> No Findings Match Active Layer Filters
+              <span className="fg-clean" aria-hidden="true">
+                ✓
+              </span>
+              <span>No Findings Match Active Layer Filters</span>
             </h3>
-            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)' }}>
+            <p className="drawer-card-muted">
               Enable layer pills [1]–[4] above to inspect findings in this local{' '}
               <code>FluoroReport.json</code>.
             </p>
@@ -94,7 +100,7 @@ export const ImportedFindingsInspector: React.FC<ImportedFindingsInspectorProps>
                 aria-label={`Findings in ${group.file}`}
               >
                 <div className="inspector-file-header">
-                  <code>{group.file}</code>
+                  <code translate="no">{group.file}</code>
                   <span className="cap-badge">
                     {group.blockingCount} blocking · {group.findings.length} total
                   </span>
@@ -120,42 +126,42 @@ export const ImportedFindingsInspector: React.FC<ImportedFindingsInspectorProps>
                           {finding.glyph}
                         </span>
 
-                        <div className="inspector-finding-main">
-                          <div className="inspector-finding-top">
+                        <span className="inspector-finding-main">
+                          <span className="inspector-finding-top">
                             <strong>
-                              {finding.ruleId} · {finding.title}
+                              <span translate="no">{finding.ruleId}</span> · {finding.title}
                               {finding.waived ? ' (WAIVED)' : ''}
                             </strong>
-                            <div className="inspector-finding-badges">
-                              <span className="cap-badge">
+                            <span className="inspector-finding-badges">
+                              <span className="cap-badge" translate="no">
                                 L{finding.line}:{finding.column}
                               </span>
                               <span className="cap-badge">{finding.layer}</span>
                               <span className="cap-badge">{finding.severity.toUpperCase()}</span>
-                            </div>
-                          </div>
+                            </span>
+                          </span>
 
-                          <p className="inspector-finding-msg">{finding.message}</p>
+                          <span className="inspector-finding-msg">{finding.message}</span>
 
                           {finding.coverageMeta && (
-                            <div className="inspector-metrics">
+                            <span className="inspector-metrics">
                               LCOV Hits: <strong>{finding.coverageMeta.lcovHits}</strong> · Strong
                               Assertions: <strong>{finding.coverageMeta.strongAssertions}</strong> ·
                               Weak: <strong>{finding.coverageMeta.weakAssertions}</strong> · Mock
                               Ratio:{' '}
                               <strong>{finding.coverageMeta.mockDensityRatio.toFixed(2)}</strong>
-                            </div>
+                            </span>
                           )}
 
                           {finding.taintTrace && finding.taintTrace.length >= 2 && (
-                            <div className="inspector-metrics">
+                            <span className="inspector-metrics">
                               Taint Trace ({finding.taintTrace.length} hops):{' '}
-                              <code>
+                              <code translate="no">
                                 {finding.taintTrace.map((h) => h.symbol).join(' → ')}
                               </code>
-                            </div>
+                            </span>
                           )}
-                        </div>
+                        </span>
                       </button>
                     );
                   })}

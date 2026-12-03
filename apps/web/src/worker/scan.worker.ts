@@ -7,21 +7,7 @@ import { analyzeStaticPr, applyBrowserAstRepair } from '@fluorodiff/core/browser
 import type { Finding } from '@fluorodiff/core/schema';
 import type { GitHubPrProxyResponse, WorkerRequest, WorkerResponse } from './protocol';
 
-function buildUnifiedDiffFromPatches(files: GitHubPrProxyResponse['files']): string {
-  return files
-    .map((f) => {
-      const patchBody = f.patch.trim();
-      if (!patchBody) {
-        const lines = f.headContent.split('\n');
-        const body = lines.map((l) => `+${l}`).join('\n');
-        return `diff --git a/${f.path} b/${f.path}\n--- /dev/null\n+++ b/${f.path}\n@@ -0,0 +1,${lines.length} @@\n${body}`;
-      }
-      return `diff --git a/${f.path} b/${f.path}\n--- a/${f.path}\n+++ b/${f.path}\n${patchBody}`;
-    })
-    .join('\n');
-}
-
-function buildMinimalRepoDiff(
+export function buildMinimalRepoDiff(
   beforeFiles: Record<string, string>,
   afterFiles: Record<string, string>,
 ): string {
@@ -94,10 +80,41 @@ function buildMinimalRepoDiff(
   return chunks.join('\n');
 }
 
-const workerScope = self as DedicatedWorkerGlobalScope;
+export function buildUnifiedDiffFromPatches(files: GitHubPrProxyResponse['files']): string {
+  return files
+    .map((f) => {
+      const patchBody = f.patch.replace(/[\r\n]+$/, '');
+      if (!patchBody.trim()) {
+        if (
+          f.status !== 'added' &&
+          typeof f.baseContent === 'string' &&
+          f.baseContent !== f.headContent
+        ) {
+          return buildMinimalRepoDiff({ [f.path]: f.baseContent }, { [f.path]: f.headContent });
+        }
+        const lines = f.headContent.split('\n');
+        const body = lines.map((l) => `+${l}`).join('\n');
+        return `diff --git a/${f.path} b/${f.path}\n--- /dev/null\n+++ b/${f.path}\n@@ -0,0 +1,${lines.length} @@\n${body}`;
+      }
+      const oldHeader = f.status === 'added' ? '/dev/null' : `a/${f.path}`;
+      return `diff --git a/${f.path} b/${f.path}\n--- ${oldHeader}\n+++ b/${f.path}\n${patchBody}`;
+    })
+    .filter((chunk) => chunk.length > 0)
+    .join('\n');
+}
 
-workerScope.onmessage = async (event: MessageEvent<WorkerRequest>): Promise<void> => {
-  const req = event.data;
+function classifyWorkerErrorCode(err: unknown): 'PARSE_ERROR' | 'BUDGET_EXCEEDED' | 'INTERNAL_ERROR' {
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  if (/budget|exceeded|timed out|timeout|limit/i.test(message)) {
+    return 'BUDGET_EXCEEDED';
+  }
+  if (/parse|syntax|unexpected token/i.test(message)) {
+    return 'PARSE_ERROR';
+  }
+  return 'INTERNAL_ERROR';
+}
+
+export async function handleWorkerRequest(req: WorkerRequest): Promise<WorkerResponse> {
   const startedAt = performance.now();
 
   try {
@@ -127,15 +144,13 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>): Promise<void
         },
       });
 
-      const response: WorkerResponse = {
+      return {
         type: 'SCAN_RESULT',
         requestId: req.requestId,
         report,
         elapsedMs: Math.max(1, Math.round(performance.now() - startedAt)),
         diffText,
       };
-      workerScope.postMessage(response);
-      return;
     }
 
     if (req.type === 'AST_REPAIR_AND_RESCAN') {
@@ -182,7 +197,7 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>): Promise<void
         },
       });
 
-      const response: WorkerResponse = {
+      return {
         type: 'AST_REPAIR_RESULT',
         requestId: req.requestId,
         repairedFiles: nextFiles,
@@ -191,15 +206,31 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>): Promise<void
         clearedFindingIds,
         elapsedMs: Math.max(1, Math.round(performance.now() - startedAt)),
       };
-      workerScope.postMessage(response);
     }
+
+    return {
+      type: 'WORKER_ERROR',
+      requestId: (req as { requestId?: string }).requestId ?? 'unknown',
+      code: 'INTERNAL_ERROR',
+      message: 'Unsupported worker request type.',
+    };
   } catch (err) {
-    const response: WorkerResponse = {
+    return {
       type: 'WORKER_ERROR',
       requestId: req.requestId,
-      code: 'INTERNAL_ERROR',
+      code: classifyWorkerErrorCode(err),
       message: err instanceof Error ? err.message : 'Unexpected Web Worker scan failure',
     };
-    workerScope.postMessage(response);
   }
-};
+}
+
+if (
+  typeof self !== 'undefined' &&
+  typeof (self as DedicatedWorkerGlobalScope).postMessage === 'function'
+) {
+  const workerScope = self as DedicatedWorkerGlobalScope;
+  workerScope.onmessage = async (event: MessageEvent<WorkerRequest>): Promise<void> => {
+    const response = await handleWorkerRequest(event.data);
+    workerScope.postMessage(response);
+  };
+}

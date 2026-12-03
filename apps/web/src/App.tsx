@@ -1,17 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import type { Finding, LayerId } from '@fluorodiff/core/schema';
+import { LAYER_META, type Finding, type FluoroReport, type LayerId } from '@fluorodiff/core/schema';
 import {
   createInitialWorkbenchState,
   DEMO_PR_URL,
   extractInitialPrUrl,
+  getEffectiveFindings,
+  getNavigableFindings,
   reconstructBeforeContent,
   shouldOverlayImportedOnLiveDiff,
   workbenchReducer,
 } from './state/workbenchStore';
 import { parseDiffByFile } from './state/priorityStacking';
 import { fluoroWorkerClient } from './worker/workerClient';
-import type { GitHubPrProxyResponse } from './worker/protocol';
-import { fetchPublicPrDirectlyFromGitHub } from './api/githubDirectClient';
+import { fetchPublicPrAuto, isGitHubDirectClientError } from './api/githubDirectClient';
 import { TopForensicBar } from './components/TopForensicBar';
 import { LayerCapabilityStrip } from './components/LayerCapabilityStrip';
 import { FileTreeRail } from './components/FileTreeRail';
@@ -27,6 +28,43 @@ const DEFAULT_LIVE_PR_AVAILABILITY = {
   L4: { status: 'active' as const, reason: 'LIVE · 6-Rule TS AST' },
 };
 
+const HERO_LAYER_SPECS: Array<{
+  layer: LayerId;
+  glyph: string;
+  name: string;
+  capability: string;
+  summary: string;
+}> = [
+  {
+    layer: 'L3',
+    glyph: '✕',
+    name: 'Unsafe Data Flow',
+    capability: 'Live Intra-PR Taint',
+    summary: 'Traces unsanitized request inputs across transforms to dangerous execution sinks.',
+  },
+  {
+    layer: 'L4',
+    glyph: '⊘',
+    name: 'Silent Failure & Bypass',
+    capability: 'Live 6-Rule AST + Repair',
+    summary: 'Catches swallowed catch blocks, @ts-ignore suppressions, and repairs AST live.',
+  },
+  {
+    layer: 'L2',
+    glyph: '▲',
+    name: 'Unasserted Coverage',
+    capability: 'Local CLI Vitest LCOV',
+    summary: 'Flags green-CI code executed by tests that lack meaningful behavioral assertions.',
+  },
+  {
+    layer: 'L1',
+    glyph: '◆',
+    name: 'Out-of-Scope Bloat',
+    capability: 'Live .kiro/specs/ Contract',
+    summary: 'Detects edits outside declared task specs when .kiro/specs/ is present in the PR.',
+  },
+];
+
 export const App: React.FC = () => {
   const [state, dispatch] = useReducer(workbenchReducer, undefined, createInitialWorkbenchState);
   const [jumpTarget, setJumpTarget] = useState<{ file: string; line: number; nonce: number } | null>(
@@ -38,23 +76,27 @@ export const App: React.FC = () => {
     errors: string[];
   } | null>(null);
 
-  // Sync data-theme on <html>
+  // Sync data-theme on <html> and browser theme-color chrome
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', state.theme);
+    const metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.content = state.theme === 'uv' ? '#07080d' : '#fcfcfd';
+    }
   }, [state.theme]);
 
-  // Active report & findings depending on Live PR / Live Repair / Imported Report
   const activeReport = useMemo(() => {
     if (state.mode === 'imported-report') return state.importedReport;
     return state.livePr.report;
   }, [state.mode, state.importedReport, state.livePr.report]);
 
-  const activeFindings: readonly Finding[] = useMemo(() => {
-    if (state.mode === 'live-pr' && state.liveRepair.active) {
-      return state.liveRepair.updatedFindings;
-    }
-    return activeReport?.findings ?? [];
-  }, [state.mode, state.liveRepair, activeReport]);
+  const activeFindings = useMemo(() => getEffectiveFindings(state), [state]);
+  const navigableFindings = useMemo(() => getNavigableFindings(state), [state]);
+
+  const navigableIndex = useMemo(
+    () => navigableFindings.findIndex((f) => f.id === state.selectedFindingId),
+    [navigableFindings, state.selectedFindingId],
+  );
 
   const activeDiffText = useMemo(() => {
     if (state.mode === 'imported-report') {
@@ -122,9 +164,71 @@ export const App: React.FC = () => {
     });
   }, [state.theme, blockingCount]);
 
-  // Global keyboard shortcuts: [B] toggle darkroom, [1..4] toggle layers
+  const handleToggleLayer = useCallback(
+    (layer: LayerId) => {
+      const nextVisible = !state.activeLayers[layer];
+      dispatch({ type: 'TOGGLE_LAYER', layer });
+      dispatch({
+        type: 'SET_ANNOUNCEMENT',
+        text: `Layer ${layer} ${LAYER_META[layer].name} ${nextVisible ? 'shown' : 'hidden'}.`,
+      });
+    },
+    [state.activeLayers],
+  );
+
+  const handleStepFinding = useCallback(
+    (direction: 'next' | 'prev') => {
+      if (navigableFindings.length === 0) return;
+      const currentIdx = navigableFindings.findIndex((f) => f.id === state.selectedFindingId);
+      const nextIdx =
+        direction === 'next'
+          ? currentIdx === -1
+            ? 0
+            : (currentIdx + 1) % navigableFindings.length
+          : currentIdx === -1
+            ? navigableFindings.length - 1
+            : (currentIdx - 1 + navigableFindings.length) % navigableFindings.length;
+      const target = navigableFindings[nextIdx];
+      dispatch({ type: direction === 'next' ? 'NEXT_FINDING' : 'PREV_FINDING' });
+      if (target) {
+        setJumpTarget({ file: target.file, line: target.line, nonce: Date.now() });
+      }
+    },
+    [navigableFindings, state.selectedFindingId],
+  );
+
+  // Power-user keyboard shortcuts: [B] darkroom, [1..4] layers, [J/K] findings, [Esc] dismiss
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        if (state.showImportModal) {
+          e.preventDefault();
+          dispatch({ type: 'SET_IMPORT_MODAL', open: false });
+          dispatch({ type: 'SET_ANNOUNCEMENT', text: 'Import modal closed.' });
+          return;
+        }
+        if (dropErrorToast) {
+          e.preventDefault();
+          setDropErrorToast(null);
+          dispatch({ type: 'SET_ANNOUNCEMENT', text: 'Import error notice dismissed.' });
+          return;
+        }
+        if (state.livePr.error) {
+          e.preventDefault();
+          dispatch({ type: 'CLEAR_LIVE_PR_ERROR' });
+          dispatch({ type: 'SET_ANNOUNCEMENT', text: 'Scan notice dismissed.' });
+          return;
+        }
+        if (state.selectedFindingId) {
+          e.preventDefault();
+          dispatch({ type: 'SELECT_FINDING', findingId: null });
+          dispatch({ type: 'SET_ANNOUNCEMENT', text: 'Finding selection cleared.' });
+        }
+        return;
+      }
+
+      if (state.showImportModal) return;
+
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -141,19 +245,37 @@ export const App: React.FC = () => {
         e.preventDefault();
         handleToggleTheme();
       } else if (e.key === '1') {
-        dispatch({ type: 'TOGGLE_LAYER', layer: 'L1' });
+        e.preventDefault();
+        handleToggleLayer('L1');
       } else if (e.key === '2') {
-        dispatch({ type: 'TOGGLE_LAYER', layer: 'L2' });
+        e.preventDefault();
+        handleToggleLayer('L2');
       } else if (e.key === '3') {
-        dispatch({ type: 'TOGGLE_LAYER', layer: 'L3' });
+        e.preventDefault();
+        handleToggleLayer('L3');
       } else if (e.key === '4') {
-        dispatch({ type: 'TOGGLE_LAYER', layer: 'L4' });
+        e.preventDefault();
+        handleToggleLayer('L4');
+      } else if (e.key === 'j' || e.key === 'J') {
+        e.preventDefault();
+        handleStepFinding('next');
+      } else if (e.key === 'k' || e.key === 'K') {
+        e.preventDefault();
+        handleStepFinding('prev');
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleToggleTheme]);
+  }, [
+    state.showImportModal,
+    state.livePr.error,
+    state.selectedFindingId,
+    dropErrorToast,
+    handleToggleTheme,
+    handleToggleLayer,
+    handleStepFinding,
+  ]);
 
   // Global drag-and-drop FluoroReport JSON
   useEffect(() => {
@@ -278,85 +400,79 @@ export const App: React.FC = () => {
     [state.livePr, state.liveRepair],
   );
 
-  // Live Public GitHub PR URL -> Edge Proxy -> Isolated Web Worker
-  const runLivePrScan = useCallback(async (rawUrl: string) => {
-    const prUrl = rawUrl.trim();
-    if (!prUrl) return;
+  // Live Public GitHub PR URL -> Environment-Aware Auto Loader -> Isolated Web Worker
+  const runLivePrScan = useCallback(
+    async (rawUrl: string, tokenOverride?: string) => {
+      const prUrl = rawUrl.trim();
+      if (!prUrl) return;
 
-    dispatch({ type: 'LIVE_PR_SET_URL', url: prUrl });
-    dispatch({ type: 'LIVE_PR_SCAN_START' });
-    try {
-      let data: GitHubPrProxyResponse;
-      const proxyRes = await fetch(`/api/github/pr?url=${encodeURIComponent(prUrl)}`).catch(
-        () => null,
-      );
-      const contentType = proxyRes?.headers.get('content-type') ?? '';
+      const activeToken =
+        tokenOverride !== undefined ? tokenOverride.trim() : state.livePr.githubToken.trim();
 
-      if (proxyRes && contentType.includes('application/json')) {
-        const json = (await proxyRes.json()) as GitHubPrProxyResponse & {
-          error?: string;
-          message?: string;
-          fallbackRecommended?: boolean;
-        };
-        if (!proxyRes.ok) {
+      dispatch({ type: 'LIVE_PR_SET_URL', url: prUrl });
+      dispatch({ type: 'LIVE_PR_SCAN_START' });
+      try {
+        const data = await fetchPublicPrAuto(prUrl, activeToken || undefined, {
+          bypassCache: Boolean(tokenOverride),
+        });
+
+        const prIdentifier = `${data.pr.owner}/${data.pr.repo}#${data.pr.number}`;
+        const scanResult = await fluoroWorkerClient.scanModeB(
+          prIdentifier,
+          data.files,
+          data.kiroSpecs,
+        );
+
+        const filesMap: Record<string, string> = {};
+        const beforeFilesMap: Record<string, string> = {};
+        for (const f of data.files) {
+          filesMap[f.path] = f.headContent;
+          beforeFilesMap[f.path] =
+            typeof f.baseContent === 'string'
+              ? f.baseContent
+              : reconstructBeforeContent(f.headContent, f.patch, f.status);
+        }
+
+        const specsDirFiles: Record<string, string> = {};
+        for (const s of data.kiroSpecs) {
+          specsDirFiles[s.path] = s.content;
+        }
+
+        dispatch({
+          type: 'LIVE_PR_SCAN_SUCCESS',
+          prMeta: data.pr,
+          limits: data.limits,
+          cache: data.cache,
+          files: filesMap,
+          beforeFiles: beforeFilesMap,
+          specsDirFiles,
+          diffText: scanResult.diffText,
+          report: scanResult.report,
+          elapsedMs: scanResult.elapsedMs,
+        });
+      } catch (err) {
+        if (isGitHubDirectClientError(err)) {
           dispatch({
             type: 'LIVE_PR_SCAN_ERROR',
-            error: json.message ?? `GitHub proxy returned HTTP ${proxyRes.status}`,
-            rateLimitedFallback: proxyRes.status === 503 || Boolean(json.fallbackRecommended),
+            error: err.message,
+            errorCode: err.code,
+            rateLimitedFallback: err.rateLimited || err.code === 'RATE_LIMITED',
           });
-          return;
+        } else {
+          dispatch({
+            type: 'LIVE_PR_SCAN_ERROR',
+            error:
+              err instanceof Error
+                ? err.message
+                : 'Network error fetching public GitHub pull request.',
+            errorCode: 'NETWORK_ERROR',
+            rateLimitedFallback: true,
+          });
         }
-        data = json;
-      } else {
-        // Static host fallback (e.g., GitHub Pages): fetch public PR directly from api.github.com + raw.githubusercontent.com
-        data = await fetchPublicPrDirectlyFromGitHub(prUrl);
       }
-
-      const prIdentifier = `${data.pr.owner}/${data.pr.repo}#${data.pr.number}`;
-      const scanResult = await fluoroWorkerClient.scanModeB(
-        prIdentifier,
-        data.files,
-        data.kiroSpecs,
-      );
-
-      const filesMap: Record<string, string> = {};
-      const beforeFilesMap: Record<string, string> = {};
-      for (const f of data.files) {
-        filesMap[f.path] = f.headContent;
-        beforeFilesMap[f.path] =
-          typeof f.baseContent === 'string'
-            ? f.baseContent
-            : reconstructBeforeContent(f.headContent, f.patch, f.status);
-      }
-
-      const specsDirFiles: Record<string, string> = {};
-      for (const s of data.kiroSpecs) {
-        specsDirFiles[s.path] = s.content;
-      }
-
-      dispatch({
-        type: 'LIVE_PR_SCAN_SUCCESS',
-        prMeta: data.pr,
-        limits: data.limits,
-        cache: data.cache,
-        files: filesMap,
-        beforeFiles: beforeFilesMap,
-        specsDirFiles,
-        diffText: scanResult.diffText,
-        report: scanResult.report,
-        elapsedMs: scanResult.elapsedMs,
-      });
-    } catch (err) {
-      dispatch({
-        type: 'LIVE_PR_SCAN_ERROR',
-        error:
-          err instanceof Error
-            ? err.message
-            : 'Network error contacting /api/github/pr edge proxy.',
-        rateLimitedFallback: true,
-      });
-    }
-  }, []);
+    },
+    [state.livePr.githubToken],
+  );
 
   const handleSubmitPrScan = useCallback(
     async (e: React.FormEvent) => {
@@ -366,7 +482,16 @@ export const App: React.FC = () => {
     [runLivePrScan, state.livePr.prUrl],
   );
 
-  // Auto-load ?pr=<url> on initial mount (100% live GitHub API call, zero mock data)
+  const handleApplyGithubToken = useCallback(
+    (token: string) => {
+      dispatch({ type: 'SET_GITHUB_TOKEN', token });
+      const targetUrl = state.livePr.prUrl.trim() || DEMO_PR_URL;
+      void runLivePrScan(targetUrl, token);
+    },
+    [state.livePr.prUrl, runLivePrScan],
+  );
+
+  // Auto-load ?pr=<url> on initial mount (100% live GitHub API call, stays sunlit until [B])
   const initialPrTriggeredRef = useRef(false);
   useEffect(() => {
     if (initialPrTriggeredRef.current) return;
@@ -381,36 +506,74 @@ export const App: React.FC = () => {
     setJumpTarget({ file, line, nonce: Date.now() });
   }, []);
 
+  const handleCloseImportModal = useCallback(() => {
+    dispatch({ type: 'SET_IMPORT_MODAL', open: false });
+  }, []);
+
+  const handleImportSuccess = useCallback((report: FluoroReport, fileName: string) => {
+    dispatch({ type: 'SET_IMPORTED_REPORT', report, fileName });
+  }, []);
+
   const emptyViewportContent = (
-    <div style={{ maxWidth: 680, margin: '48px auto', padding: '0 24px' }}>
-      <div className="drawer-card" style={{ gap: 14, padding: 20 }}>
-        <h2 style={{ margin: 0, fontSize: 16 }}>
-          FluoroDiff Forensic Workbench — Real PR &amp; CLI Scanner
-        </h2>
-        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)' }}>
-          Zero mock or seed data. Paste any public GitHub PR URL above—or launch a live scan against
-          our real public green-CI TypeScript PR—to run static L3 taint, L4 AST bypass detection,
-          live <code>.kiro/specs/</code> L1 scope checks, and in-browser TS AST repair in an
-          isolated Web Worker.
+    <section className="empty-hero" aria-labelledby="hero-headline">
+      <header className="empty-hero-header">
+        <h1 id="hero-headline" className="empty-hero-title">
+          Expose what green CI hides.
+        </h1>
+        <p className="empty-hero-lead">
+          Paste any public GitHub PR URL above or run a live scan on our real green-CI TypeScript
+          PR. Every layer runs deterministically in an isolated Web Worker—zero mocks, zero server
+          uploads.
         </p>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn btn-primary-demo"
-            disabled={state.livePr.loading}
-            onClick={() => void runLivePrScan(DEMO_PR_URL)}
-          >
-            {state.livePr.loading
-              ? 'Scanning Real Green-CI PR #1…'
-              : '⚡ Scan Real Green-CI PR #1 (fluorodiff-demo-target)'}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => document.getElementById('pr-url-input')?.focus()}
-          >
-            Paste Public GitHub PR URL
-          </button>
+      </header>
+
+      <div className="empty-hero-actions">
+        <button
+          type="button"
+          className="btn btn-primary-demo"
+          disabled={state.livePr.loading}
+          onClick={() => void runLivePrScan(DEMO_PR_URL)}
+        >
+          {state.livePr.loading
+            ? 'Scanning Real Green-CI PR #1…'
+            : '⚡ Scan Real Green-CI PR #1 (fluorodiff-demo-target)'}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => document.getElementById('pr-url-input')?.focus()}
+        >
+          Paste GitHub PR URL
+        </button>
+      </div>
+
+      <div className="layer-spec-grid" role="list" aria-label="Four deterministic forensic layers">
+        {HERO_LAYER_SPECS.map((spec) => (
+          <div key={spec.layer} className="layer-spec-cell" data-layer={spec.layer} role="listitem">
+            <div className="layer-spec-head">
+              <span className="layer-spec-name">
+                <span className="layer-spec-glyph" aria-hidden="true">
+                  {spec.glyph}
+                </span>
+                <span>{spec.name}</span>
+              </span>
+              <span className="cap-badge" translate="no">
+                {spec.layer} · {spec.capability}
+              </span>
+            </div>
+            <p className="layer-spec-desc">{spec.summary}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="hero-dropzone">
+        <div className="hero-dropzone-top">
+          <div className="hero-dropzone-copy">
+            <strong>Inspect a local 4-layer FluoroReport.json</strong>
+            <span>
+              Drag and drop anywhere in the window or browse locally—0 bytes leave your browser.
+            </span>
+          </div>
           <button
             type="button"
             className="btn"
@@ -419,16 +582,34 @@ export const App: React.FC = () => {
             Import Local FluoroReport.json
           </button>
         </div>
-        <div className="code-block-mini">
-          # Or generate a full 4-layer report locally (including Layer 2 Vitest LCOV):
-          {'\n'}node packages/cli/dist/index.js scan --json &gt; fluororeport.json
+        <div className="code-block-mini" translate="no">
+          node packages/cli/dist/index.js scan --json &gt; fluororeport.json
         </div>
       </div>
-    </div>
+
+      <div className="hero-shortcuts" aria-label="Keyboard shortcuts">
+        <span className="hero-shortcut-item">
+          <kbd className="kbd-badge">B</kbd> Blacklight
+        </span>
+        <span className="hero-shortcut-item">
+          <kbd className="kbd-badge">1–4</kbd> Filter Layers
+        </span>
+        <span className="hero-shortcut-item">
+          <kbd className="kbd-badge">J</kbd>
+          <kbd className="kbd-badge">K</kbd> Next / Prev Finding
+        </span>
+        <span className="hero-shortcut-item">
+          <kbd className="kbd-badge">Esc</kbd> Clear
+        </span>
+      </div>
+    </section>
   );
 
   return (
     <div className="workbench-root">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <div className="uv-atmosphere-layer" aria-hidden="true" />
 
       <div className="sr-only" aria-live="polite" aria-atomic="true">
@@ -451,7 +632,7 @@ export const App: React.FC = () => {
         activeLayers={state.activeLayers}
         countsByLayer={countsByLayer}
         layerAvailability={activeReport?.layerAvailability ?? DEFAULT_LIVE_PR_AVAILABILITY}
-        onToggleLayer={(layer) => dispatch({ type: 'TOGGLE_LAYER', layer })}
+        onToggleLayer={handleToggleLayer}
         onOpenImport={() => dispatch({ type: 'SET_IMPORT_MODAL', open: true })}
       />
 
@@ -464,7 +645,7 @@ export const App: React.FC = () => {
           <div className="bar-group">
             <button
               type="button"
-              className="btn"
+              className="btn btn-sm"
               onClick={() => {
                 setDropErrorToast(null);
                 dispatch({ type: 'SET_IMPORT_MODAL', open: true });
@@ -474,7 +655,7 @@ export const App: React.FC = () => {
             </button>
             <button
               type="button"
-              className="btn"
+              className="btn btn-sm"
               aria-label="Dismiss invalid JSON error"
               onClick={() => setDropErrorToast(null)}
             >
@@ -487,12 +668,12 @@ export const App: React.FC = () => {
       {state.importedReport && (
         <div className="status-banner banner-clean">
           <span>
-            Inspecting Local FluoroReport: <strong>{state.importedFileName}</strong> (
-            {state.importedReport.prIdentifier}) · 100% client-side
+            Inspecting Local FluoroReport: <strong translate="no">{state.importedFileName}</strong>{' '}
+            (<span translate="no">{state.importedReport.prIdentifier}</span>) · 100% client-side
           </span>
           <button
             type="button"
-            className="btn"
+            className="btn btn-sm"
             onClick={() => dispatch({ type: 'CLEAR_IMPORTED_REPORT' })}
           >
             Close Imported Report
@@ -502,18 +683,28 @@ export const App: React.FC = () => {
 
       {state.mode === 'live-pr' && state.livePr.error && (
         <div className="status-banner banner-warn" role="alert">
-          <span>
+          <div className="drop-error-content">
             <strong>Live PR Scan Notice:</strong> {state.livePr.error}
-          </span>
-          {state.livePr.rateLimitedFallback && (
+          </div>
+          <div className="bar-group">
+            {state.livePr.rateLimitedFallback && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => dispatch({ type: 'SET_IMPORT_MODAL', open: true })}
+              >
+                Import Local JSON
+              </button>
+            )}
             <button
               type="button"
-              className="btn"
-              onClick={() => dispatch({ type: 'SET_IMPORT_MODAL', open: true })}
+              className="btn btn-sm btn-ghost"
+              aria-label="Dismiss scan notice"
+              onClick={() => dispatch({ type: 'CLEAR_LIVE_PR_ERROR' })}
             >
-              Import Local FluoroReport JSON
+              Dismiss
             </button>
-          )}
+          </div>
         </div>
       )}
 
@@ -524,12 +715,14 @@ export const App: React.FC = () => {
           }`}
         >
           <span className="pr-provenance-meta">
-            <strong>
+            <strong translate="no">
               {state.livePr.prMeta.owner}/{state.livePr.prMeta.repo}#{state.livePr.prMeta.number}
-            </strong>{' '}
-            · {state.livePr.prMeta.title}
-            {state.livePr.elapsedMs !== null && ` · ${state.livePr.elapsedMs}ms`}
-            {' · '}
+            </strong>
+            <span className="pr-provenance-title">{state.livePr.prMeta.title}</span>
+            {state.livePr.elapsedMs !== null && (
+              <span className="cap-badge">{state.livePr.elapsedMs}ms</span>
+            )}
+            {state.livePr.cache?.hit && <span className="cap-badge">cached</span>}
             <a
               href={state.livePr.prMeta.url}
               target="_blank"
@@ -541,14 +734,14 @@ export const App: React.FC = () => {
           </span>
           {state.theme === 'sunlit' && blockingCount > 0 && (
             <div className="bar-group">
-              <span>
+              <span className="sunlit-reveal-copy">
                 Sunlit view — <strong>{blockingCount}</strong> hidden defect
                 {blockingCount === 1 ? '' : 's'} detected.
               </span>
-              <button type="button" className="btn btn-uv-prompt" onClick={handleToggleTheme}>
-                <span className="kbd-badge" aria-hidden="true">
+              <button type="button" className="btn btn-sm btn-uv-prompt" onClick={handleToggleTheme}>
+                <kbd className="kbd-badge" aria-hidden="true">
                   B
-                </span>
+                </kbd>
                 <span>Turn Off Lights</span>
               </button>
             </div>
@@ -603,6 +796,7 @@ export const App: React.FC = () => {
             analysisMode={state.mode === 'live-pr' ? 'syntactic_intra_pr' : 'full_typecheck'}
             jumpTarget={jumpTarget}
             emptyState={emptyViewportContent}
+            onToggleTheme={handleToggleTheme}
             onSelectFinding={(findingId, file) =>
               dispatch({ type: 'SELECT_FINDING', findingId, file })
             }
@@ -616,23 +810,32 @@ export const App: React.FC = () => {
           report={activeReport}
           findings={activeFindings}
           selectedFinding={selectedFinding}
+          navigableCount={navigableFindings.length}
+          navigableIndex={navigableIndex}
           liveRepair={state.liveRepair}
           analysisMode={state.mode === 'live-pr' ? 'syntactic_intra_pr' : 'full_typecheck'}
+          githubToken={state.livePr.githubToken}
+          rateLimitedAlert={
+            state.livePr.rateLimitedFallback || state.livePr.errorCode === 'UNAUTHORIZED_TOKEN'
+          }
+          prLoading={state.livePr.loading}
           onSelectFinding={(findingId, file) =>
             dispatch({ type: 'SELECT_FINDING', findingId, file })
           }
+          onPrevFinding={() => handleStepFinding('prev')}
+          onNextFinding={() => handleStepFinding('next')}
           onJumpToLocation={handleJumpToLocation}
           onRunLiveAstRepair={handleRunLiveAstRepair}
           onResetLiveRepair={() => dispatch({ type: 'LIVE_REPAIR_RESET' })}
+          onApplyGithubToken={handleApplyGithubToken}
+          onClearGithubToken={() => dispatch({ type: 'CLEAR_GITHUB_TOKEN' })}
         />
       </div>
 
       <ImportReportModal
         open={state.showImportModal}
-        onClose={() => dispatch({ type: 'SET_IMPORT_MODAL', open: false })}
-        onImportSuccess={(report, fileName) =>
-          dispatch({ type: 'SET_IMPORTED_REPORT', report, fileName })
-        }
+        onClose={handleCloseImportModal}
+        onImportSuccess={handleImportSuccess}
       />
 
       {globalDragActive && (

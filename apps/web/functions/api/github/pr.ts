@@ -236,11 +236,41 @@ export async function onRequestGet(context: CfContext): Promise<Response> {
   }
 
   const { owner, repo, prNumber } = parsed;
-  const ghHeaders = buildGithubHeaders(context.env?.GITHUB_READONLY_TOKEN);
+  const serverToken = context.env?.GITHUB_READONLY_TOKEN?.trim() || undefined;
+  const userHeaderToken = context.request.headers.get('X-GitHub-Token')?.trim() || undefined;
+  const usedUserToken = Boolean(!serverToken && userHeaderToken);
+  const ghHeaders = buildGithubHeaders(serverToken ?? userHeaderToken);
 
-  const prRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}`, {
-    headers: ghHeaders,
-  });
+  let prRes: Response;
+  try {
+    prRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}`, {
+      headers: ghHeaders,
+    });
+  } catch {
+    return jsonResponse(
+      {
+        error: 'GITHUB_RATE_LIMITED',
+        message:
+          'Network error reaching GitHub API from edge proxy. Import a local FluoroReport JSON (generated via node packages/cli/dist/index.js scan --json > fluororeport.json) or retry shortly.',
+        retryAfterSec: 30,
+        fallbackRecommended: true,
+      },
+      503,
+      { 'Retry-After': '30' },
+    );
+  }
+
+  if (prRes.status === 401) {
+    return jsonResponse(
+      {
+        error: 'INVALID_GITHUB_TOKEN',
+        message:
+          'GitHub rejected the provided read-only token (HTTP 401). Verify your token or clear it to use unauthenticated access.',
+        fallbackRecommended: false,
+      },
+      401,
+    );
+  }
 
   if (prRes.status === 403 || prRes.status === 429 || prRes.status >= 500) {
     const retryAfter = Number.parseInt(prRes.headers.get('Retry-After') ?? '60', 10) || 60;
@@ -273,7 +303,10 @@ export async function onRequestGet(context: CfContext): Promise<Response> {
   const baseSha = prMeta.base?.sha ?? '';
 
   // Check Cloudflare Edge Cache if available, keyed and validated by headSha so updated PR heads are never served stale
-  const cacheStorage = typeof caches !== 'undefined' ? (caches as unknown as { default?: Cache }).default : undefined;
+  const cacheStorage =
+    !usedUserToken && typeof caches !== 'undefined'
+      ? (caches as unknown as { default?: Cache }).default
+      : undefined;
   const cacheKey = new Request(
     `https://fluorodiff-edge-cache.local/pr/${owner}/${repo}/${prNumber}/${encodeURIComponent(headSha || 'unknown')}`,
   );
@@ -282,11 +315,13 @@ export async function onRequestGet(context: CfContext): Promise<Response> {
     if (cached) {
       const cloned = (await cached.json()) as {
         pr?: { headSha?: string };
-        cache?: { hit: boolean };
+        cache?: { hit: boolean; headSha?: string; source?: string };
       };
       if (cloned && typeof cloned === 'object' && cloned.pr?.headSha === headSha) {
         if ('cache' in cloned && cloned.cache) {
           cloned.cache.hit = true;
+          cloned.cache.headSha = headSha;
+          cloned.cache.source = 'edge-proxy';
         }
         return jsonResponse(cloned, 200, {
           'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=3600',
@@ -296,10 +331,37 @@ export async function onRequestGet(context: CfContext): Promise<Response> {
     }
   }
 
-  const filesRes = await fetch(
-    `https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}/files?per_page=100`,
-    { headers: ghHeaders },
-  );
+  let filesRes: Response;
+  try {
+    filesRes = await fetch(
+      `https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}/files?per_page=100`,
+      { headers: ghHeaders },
+    );
+  } catch {
+    return jsonResponse(
+      {
+        error: 'GITHUB_RATE_LIMITED',
+        message:
+          'Network error listing changed files from GitHub API. Import a local FluoroReport JSON (generated via node packages/cli/dist/index.js scan --json > fluororeport.json) or retry shortly.',
+        retryAfterSec: 30,
+        fallbackRecommended: true,
+      },
+      503,
+      { 'Retry-After': '30' },
+    );
+  }
+
+  if (filesRes.status === 401) {
+    return jsonResponse(
+      {
+        error: 'INVALID_GITHUB_TOKEN',
+        message:
+          'GitHub rejected the provided read-only token (HTTP 401). Verify your token or clear it to use unauthenticated access.',
+        fallbackRecommended: false,
+      },
+      401,
+    );
+  }
 
   if (filesRes.status === 403 || filesRes.status === 429 || filesRes.status >= 500) {
     return jsonResponse(
@@ -420,11 +482,15 @@ export async function onRequestGet(context: CfContext): Promise<Response> {
     cache: {
       hit: false,
       fetchedAt: new Date().toISOString(),
+      headSha,
+      source: 'edge-proxy' as const,
     },
   };
 
   const response = jsonResponse(payload, 200, {
-    'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=3600',
+    'Cache-Control': usedUserToken
+      ? 'private, no-store'
+      : 'public, s-maxage=300, stale-while-revalidate=3600',
     'X-FluoroDiff-Cache': 'MISS',
   });
 

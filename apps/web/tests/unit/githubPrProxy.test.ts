@@ -278,4 +278,58 @@ describe('Live PR GitHub Edge Proxy response handling', () => {
     });
     expect(body.githubProxy.authenticated).toBe(true);
   });
+
+  it('forwards optional X-GitHub-Token header without writing into shared edge cache and handles 401 cleanly', async () => {
+    const cachePut = vi.fn();
+    (globalThis as unknown as { caches: { default: { match: unknown; put: unknown } } }).caches = {
+      default: {
+        match: vi.fn(async () => undefined),
+        put: cachePut,
+      },
+    };
+
+    let receivedAuth: string | null = null;
+    globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      receivedAuth = new Headers(init?.headers).get('Authorization');
+      if (url.endsWith('/pulls/55')) {
+        return makeJsonResponse({
+          title: 'Token PR',
+          html_url: 'https://github.com/acme/app/pull/55',
+          user: { login: 'carol' },
+          base: { sha: 'b55' },
+          head: { sha: 'h55' },
+        });
+      }
+      if (url.includes('/pulls/55/files')) {
+        return makeJsonResponse([]);
+      }
+      return makeJsonResponse({ message: 'Not Found' }, 404);
+    });
+
+    const okRes = await onRequestGet({
+      request: new Request(
+        'https://fluorodiff.dev/api/github/pr?url=https://github.com/acme/app/pull/55',
+        { headers: { 'X-GitHub-Token': 'ghp_user_readonly' } },
+      ),
+      env: {},
+    });
+    expect(okRes.status).toBe(200);
+    expect(receivedAuth).toBe('Bearer ghp_user_readonly');
+    expect(okRes.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(cachePut).not.toHaveBeenCalled();
+
+    // 401 invalid token response
+    globalThis.fetch = vi.fn(async () => makeJsonResponse({ message: 'Bad credentials' }, 401));
+    const badRes = await onRequestGet({
+      request: new Request(
+        'https://fluorodiff.dev/api/github/pr?url=https://github.com/acme/app/pull/56',
+        { headers: { 'X-GitHub-Token': 'ghp_bad' } },
+      ),
+      env: {},
+    });
+    expect(badRes.status).toBe(401);
+    const badBody = (await badRes.json()) as { error: string };
+    expect(badBody.error).toBe('INVALID_GITHUB_TOKEN');
+  });
 });
