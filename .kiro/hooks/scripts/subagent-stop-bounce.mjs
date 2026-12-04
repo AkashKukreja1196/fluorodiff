@@ -6,6 +6,8 @@
  * Bounded to max 2 bounces via FLUORODIFF_BOUNCE_COUNT.
  */
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const MAX_BOUNCES = 2;
 const TS_JS_RE = /\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/i;
@@ -26,14 +28,15 @@ function getDirtyTsJsFiles() {
 }
 
 function runScan() {
+  const cliEntry = path.resolve(process.cwd(), 'packages/cli/dist/index.js');
+  if (!fs.existsSync(cliEntry)) {
+    return null;
+  }
   try {
     const stdout = execFileSync(
-      'pnpm',
+      process.execPath,
       [
-        '--filter',
-        '@fluorodiff/cli',
-        'exec',
-        'fluorodiff',
+        cliEntry,
         'scan',
         '--staged-or-dirty',
         '--contract',
