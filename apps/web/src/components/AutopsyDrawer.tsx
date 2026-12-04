@@ -176,11 +176,21 @@ export const AutopsyDrawer: React.FC<AutopsyDrawerProps> = ({
                 )
               }
             >
-              {liveRepair.running
-                ? 'Running TS AST Repair + Live Re-Scan…'
-                : selectedIsRepairable && selectedFinding
-                  ? `⚡ Run Live In-Browser AST Repair (${selectedFinding.ruleId})`
-                  : `⚡ Run Live In-Browser AST Repair (${repairableFindings.length} L4 findings)`}
+              <svg className="btn-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M9.5 1.75L3.5 9H8L6.5 14.25L12.5 7H8L9.5 1.75Z"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span>
+                {liveRepair.running
+                  ? 'Running TS AST Repair + Live Re-Scan…'
+                  : selectedIsRepairable && selectedFinding
+                    ? `Run Live In-Browser AST Repair (${selectedFinding.ruleId})`
+                    : `Run Live In-Browser AST Repair (${repairableFindings.length} L4 findings)`}
+              </span>
             </button>
           </div>
         )}

@@ -101,8 +101,9 @@ export const UnifiedDiffViewport: React.FC<UnifiedDiffViewportProps> = ({
         </div>
       </div>
 
-      <table className="diff-table">
-        <tbody>
+      <div className="diff-viewport-canvas">
+        <table className="diff-table">
+          <tbody>
           {file.rows.map((row, idx) => {
             const lineNum = row.newLine;
             const stack =
@@ -237,8 +238,9 @@ export const UnifiedDiffViewport: React.FC<UnifiedDiffViewportProps> = ({
               </React.Fragment>
             );
           })}
-        </tbody>
-      </table>
+          </tbody>
+        </table>
+      </div>
     </main>
   );
 };

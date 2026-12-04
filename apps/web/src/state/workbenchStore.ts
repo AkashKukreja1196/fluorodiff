@@ -126,6 +126,7 @@ export type WorkbenchAction =
       rateLimitedFallback?: boolean;
     }
   | { type: 'CLEAR_LIVE_PR_ERROR' }
+  | { type: 'RESET_TO_HOME' }
   | { type: 'SET_ANNOUNCEMENT'; text: string };
 
 const EMPTY_LIVE_REPAIR: LiveRepairState = {
@@ -515,6 +516,17 @@ export function workbenchReducer(state: WorkbenchState, action: WorkbenchAction)
           errorCode: null,
           rateLimitedFallback: false,
         },
+      };
+
+    case 'RESET_TO_HOME':
+      return {
+        ...createInitialWorkbenchState(),
+        theme: state.theme,
+        livePr: {
+          ...createInitialWorkbenchState().livePr,
+          githubToken: state.livePr.githubToken,
+        },
+        announcement: 'Returned to FluoroDiff homepage.',
       };
 
     case 'SET_ANNOUNCEMENT':

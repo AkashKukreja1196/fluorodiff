@@ -20,6 +20,7 @@ import { UnifiedDiffViewport } from './components/UnifiedDiffViewport';
 import { AutopsyDrawer } from './components/AutopsyDrawer';
 import { ImportReportModal, validateFluoroReportText } from './components/ImportReportModal';
 import { ImportedFindingsInspector } from './components/ImportedFindingsInspector';
+import { HomepageHero } from './components/HomepageHero';
 
 const DEFAULT_LIVE_PR_AVAILABILITY = {
   L1: { status: 'unavailable' as const, reason: 'No .kiro/specs/ loaded yet.' },
@@ -27,43 +28,6 @@ const DEFAULT_LIVE_PR_AVAILABILITY = {
   L3: { status: 'degraded' as const, reason: 'LIVE · Intra-PR Syntactic + Sanitizer Allowlist' },
   L4: { status: 'active' as const, reason: 'LIVE · 6-Rule TS AST' },
 };
-
-const HERO_LAYER_SPECS: Array<{
-  layer: LayerId;
-  glyph: string;
-  name: string;
-  capability: string;
-  summary: string;
-}> = [
-  {
-    layer: 'L3',
-    glyph: '✕',
-    name: 'Unsafe Data Flow',
-    capability: 'Live Intra-PR Taint',
-    summary: 'Traces unsanitized request inputs across transforms to dangerous execution sinks.',
-  },
-  {
-    layer: 'L4',
-    glyph: '⊘',
-    name: 'Silent Failure & Bypass',
-    capability: 'Live 6-Rule AST + Repair',
-    summary: 'Catches swallowed catch blocks, @ts-ignore suppressions, and repairs AST live.',
-  },
-  {
-    layer: 'L2',
-    glyph: '▲',
-    name: 'Unasserted Coverage',
-    capability: 'Local CLI Vitest LCOV',
-    summary: 'Flags green-CI code executed by tests that lack meaningful behavioral assertions.',
-  },
-  {
-    layer: 'L1',
-    glyph: '◆',
-    name: 'Out-of-Scope Bloat',
-    capability: 'Live .kiro/specs/ Contract',
-    summary: 'Detects edits outside declared task specs when .kiro/specs/ is present in the PR.',
-  },
-];
 
 export const App: React.FC = () => {
   const [state, dispatch] = useReducer(workbenchReducer, undefined, createInitialWorkbenchState);
@@ -514,99 +478,25 @@ export const App: React.FC = () => {
     dispatch({ type: 'SET_IMPORTED_REPORT', report, fileName });
   }, []);
 
-  const emptyViewportContent = (
-    <section className="empty-hero" aria-labelledby="hero-headline">
-      <header className="empty-hero-header">
-        <h1 id="hero-headline" className="empty-hero-title">
-          Expose what green CI hides.
-        </h1>
-        <p className="empty-hero-lead">
-          Paste any public GitHub PR URL above or run a live scan on our real green-CI TypeScript
-          PR. Every layer runs deterministically in an isolated Web Worker—zero mocks, zero server
-          uploads.
-        </p>
-      </header>
+  const handleFocusPrInput = useCallback(() => {
+    const desktopInput = document.getElementById('pr-url-input') as HTMLInputElement | null;
+    if (desktopInput && desktopInput.offsetParent !== null) {
+      desktopInput.focus();
+      return;
+    }
+    const menuBtn = document.querySelector<HTMLButtonElement>('.mobile-menu-btn');
+    if (menuBtn && menuBtn.getAttribute('aria-expanded') !== 'true') {
+      menuBtn.click();
+    } else {
+      const mobileInput = document.getElementById('mobile-pr-url-input') as HTMLInputElement | null;
+      mobileInput?.focus();
+    }
+  }, []);
 
-      <div className="empty-hero-actions">
-        <button
-          type="button"
-          className="btn btn-primary-demo"
-          disabled={state.livePr.loading}
-          onClick={() => void runLivePrScan(DEMO_PR_URL)}
-        >
-          {state.livePr.loading
-            ? 'Scanning Real Green-CI PR #1…'
-            : '⚡ Scan Real Green-CI PR #1 (fluorodiff-demo-target)'}
-        </button>
-        <button
-          type="button"
-          className="btn"
-          onClick={() => document.getElementById('pr-url-input')?.focus()}
-        >
-          Paste GitHub PR URL
-        </button>
-      </div>
-
-      <div className="layer-spec-grid" role="list" aria-label="Four deterministic forensic layers">
-        {HERO_LAYER_SPECS.map((spec) => (
-          <div key={spec.layer} className="layer-spec-cell" data-layer={spec.layer} role="listitem">
-            <div className="layer-spec-head">
-              <span className="layer-spec-name">
-                <span className="layer-spec-glyph" aria-hidden="true">
-                  {spec.glyph}
-                </span>
-                <span>{spec.name}</span>
-              </span>
-              <span className="cap-badge" translate="no">
-                {spec.layer} · {spec.capability}
-              </span>
-            </div>
-            <p className="layer-spec-desc">{spec.summary}</p>
-          </div>
-        ))}
-      </div>
-
-      <div className="hero-dropzone">
-        <div className="hero-dropzone-top">
-          <div className="hero-dropzone-copy">
-            <strong>Inspect a local 4-layer FluoroReport.json</strong>
-            <span>
-              Drag and drop anywhere in the window or browse locally—0 bytes leave your browser.
-            </span>
-          </div>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => dispatch({ type: 'SET_IMPORT_MODAL', open: true })}
-          >
-            Import Local FluoroReport.json
-          </button>
-        </div>
-        <div className="code-block-mini" translate="no">
-          node packages/cli/dist/index.js scan --json &gt; fluororeport.json
-        </div>
-      </div>
-
-      <div className="hero-shortcuts" aria-label="Keyboard shortcuts">
-        <span className="hero-shortcut-item">
-          <kbd className="kbd-badge">B</kbd> Blacklight
-        </span>
-        <span className="hero-shortcut-item">
-          <kbd className="kbd-badge">1–4</kbd> Filter Layers
-        </span>
-        <span className="hero-shortcut-item">
-          <kbd className="kbd-badge">J</kbd>
-          <kbd className="kbd-badge">K</kbd> Next / Prev Finding
-        </span>
-        <span className="hero-shortcut-item">
-          <kbd className="kbd-badge">Esc</kbd> Clear
-        </span>
-      </div>
-    </section>
-  );
+  const isLandingHome = fileList.length === 0 && !activeReport;
 
   return (
-    <div className="workbench-root">
+    <div className={`workbench-root ${isLandingHome ? 'is-home-view' : ''}`}>
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
@@ -621,20 +511,25 @@ export const App: React.FC = () => {
         blockingCount={blockingCount}
         prUrl={state.livePr.prUrl}
         prLoading={state.livePr.loading}
+        isHomeView={isLandingHome}
         onToggleTheme={handleToggleTheme}
         onChangePrUrl={(url) => dispatch({ type: 'LIVE_PR_SET_URL', url })}
         onSubmitPrScan={handleSubmitPrScan}
+        onScanDemoPr={() => void runLivePrScan(DEMO_PR_URL)}
         onOpenImport={() => dispatch({ type: 'SET_IMPORT_MODAL', open: true })}
+        onReturnHome={() => dispatch({ type: 'RESET_TO_HOME' })}
       />
 
-      <LayerCapabilityStrip
-        mode={state.mode}
-        activeLayers={state.activeLayers}
-        countsByLayer={countsByLayer}
-        layerAvailability={activeReport?.layerAvailability ?? DEFAULT_LIVE_PR_AVAILABILITY}
-        onToggleLayer={handleToggleLayer}
-        onOpenImport={() => dispatch({ type: 'SET_IMPORT_MODAL', open: true })}
-      />
+      {!isLandingHome && (
+        <LayerCapabilityStrip
+          mode={state.mode}
+          activeLayers={state.activeLayers}
+          countsByLayer={countsByLayer}
+          layerAvailability={activeReport?.layerAvailability ?? DEFAULT_LIVE_PR_AVAILABILITY}
+          onToggleLayer={handleToggleLayer}
+          onOpenImport={() => dispatch({ type: 'SET_IMPORT_MODAL', open: true })}
+        />
+      )}
 
       {dropErrorToast && (
         <div className="status-banner banner-error" role="alert">
@@ -759,78 +654,96 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <div className="workspace-split">
-        <FileTreeRail
-          files={fileList}
-          selectedFile={selectedDiffFile?.path ?? state.selectedFile}
-          findings={activeFindings}
-          activeLayers={activeLayersSet}
-          collapsed={state.fileRailCollapsed}
-          onSelectFile={(file) => dispatch({ type: 'SELECT_FILE', file })}
-          onToggleCollapse={() => dispatch({ type: 'TOGGLE_FILE_RAIL' })}
-        />
-
-        {state.mode === 'imported-report' && state.importedReport && !selectedDiffFile ? (
-          <ImportedFindingsInspector
-            report={state.importedReport}
-            fileName={state.importedFileName}
-            activeLayers={activeLayersSet}
-            selectedFile={state.selectedFile}
-            selectedFindingId={state.selectedFindingId}
-            onSelectFinding={(findingId, file) =>
-              dispatch({ type: 'SELECT_FINDING', findingId, file })
-            }
-          />
-        ) : (
-          <UnifiedDiffViewport
+      {isLandingHome ? (
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="home-viewport"
+          aria-label="FluoroDiff Homepage"
+        >
+          <HomepageHero
             theme={state.theme}
-            file={selectedDiffFile}
+            prLoading={state.livePr.loading}
+            demoPrUrl={DEMO_PR_URL}
+            onScanDemoPr={() => void runLivePrScan(DEMO_PR_URL)}
+            onFocusPrInput={handleFocusPrInput}
+            onToggleTheme={handleToggleTheme}
+            onOpenImport={() => dispatch({ type: 'SET_IMPORT_MODAL', open: true })}
+          />
+        </main>
+      ) : (
+        <div className="workspace-split">
+          <FileTreeRail
+            files={fileList}
+            selectedFile={selectedDiffFile?.path ?? state.selectedFile}
             findings={activeFindings}
             activeLayers={activeLayersSet}
-            selectedFindingId={state.selectedFindingId}
-            clearedLines={
-              selectedDiffFile
-                ? state.liveRepair.clearedLinesByFile[selectedDiffFile.path] ?? []
-                : []
-            }
+            collapsed={state.fileRailCollapsed}
+            onSelectFile={(file) => dispatch({ type: 'SELECT_FILE', file })}
+            onToggleCollapse={() => dispatch({ type: 'TOGGLE_FILE_RAIL' })}
+          />
+
+          {state.mode === 'imported-report' && state.importedReport && !selectedDiffFile ? (
+            <ImportedFindingsInspector
+              report={state.importedReport}
+              fileName={state.importedFileName}
+              activeLayers={activeLayersSet}
+              selectedFile={state.selectedFile}
+              selectedFindingId={state.selectedFindingId}
+              onSelectFinding={(findingId, file) =>
+                dispatch({ type: 'SELECT_FINDING', findingId, file })
+              }
+            />
+          ) : (
+            <UnifiedDiffViewport
+              theme={state.theme}
+              file={selectedDiffFile}
+              findings={activeFindings}
+              activeLayers={activeLayersSet}
+              selectedFindingId={state.selectedFindingId}
+              clearedLines={
+                selectedDiffFile
+                  ? state.liveRepair.clearedLinesByFile[selectedDiffFile.path] ?? []
+                  : []
+              }
+              analysisMode={state.mode === 'live-pr' ? 'syntactic_intra_pr' : 'full_typecheck'}
+              jumpTarget={jumpTarget}
+              onToggleTheme={handleToggleTheme}
+              onSelectFinding={(findingId, file) =>
+                dispatch({ type: 'SELECT_FINDING', findingId, file })
+              }
+              onJumpToLocation={handleJumpToLocation}
+            />
+          )}
+
+          <AutopsyDrawer
+            mode={state.mode}
+            canRunLiveRepair={canRunLiveRepair}
+            report={activeReport}
+            findings={activeFindings}
+            selectedFinding={selectedFinding}
+            navigableCount={navigableFindings.length}
+            navigableIndex={navigableIndex}
+            liveRepair={state.liveRepair}
             analysisMode={state.mode === 'live-pr' ? 'syntactic_intra_pr' : 'full_typecheck'}
-            jumpTarget={jumpTarget}
-            emptyState={emptyViewportContent}
-            onToggleTheme={handleToggleTheme}
+            githubToken={state.livePr.githubToken}
+            rateLimitedAlert={
+              state.livePr.rateLimitedFallback || state.livePr.errorCode === 'UNAUTHORIZED_TOKEN'
+            }
+            prLoading={state.livePr.loading}
             onSelectFinding={(findingId, file) =>
               dispatch({ type: 'SELECT_FINDING', findingId, file })
             }
+            onPrevFinding={() => handleStepFinding('prev')}
+            onNextFinding={() => handleStepFinding('next')}
             onJumpToLocation={handleJumpToLocation}
+            onRunLiveAstRepair={handleRunLiveAstRepair}
+            onResetLiveRepair={() => dispatch({ type: 'LIVE_REPAIR_RESET' })}
+            onApplyGithubToken={handleApplyGithubToken}
+            onClearGithubToken={() => dispatch({ type: 'CLEAR_GITHUB_TOKEN' })}
           />
-        )}
-
-        <AutopsyDrawer
-          mode={state.mode}
-          canRunLiveRepair={canRunLiveRepair}
-          report={activeReport}
-          findings={activeFindings}
-          selectedFinding={selectedFinding}
-          navigableCount={navigableFindings.length}
-          navigableIndex={navigableIndex}
-          liveRepair={state.liveRepair}
-          analysisMode={state.mode === 'live-pr' ? 'syntactic_intra_pr' : 'full_typecheck'}
-          githubToken={state.livePr.githubToken}
-          rateLimitedAlert={
-            state.livePr.rateLimitedFallback || state.livePr.errorCode === 'UNAUTHORIZED_TOKEN'
-          }
-          prLoading={state.livePr.loading}
-          onSelectFinding={(findingId, file) =>
-            dispatch({ type: 'SELECT_FINDING', findingId, file })
-          }
-          onPrevFinding={() => handleStepFinding('prev')}
-          onNextFinding={() => handleStepFinding('next')}
-          onJumpToLocation={handleJumpToLocation}
-          onRunLiveAstRepair={handleRunLiveAstRepair}
-          onResetLiveRepair={() => dispatch({ type: 'LIVE_REPAIR_RESET' })}
-          onApplyGithubToken={handleApplyGithubToken}
-          onClearGithubToken={() => dispatch({ type: 'CLEAR_GITHUB_TOKEN' })}
-        />
-      </div>
+        </div>
+      )}
 
       <ImportReportModal
         open={state.showImportModal}
